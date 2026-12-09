@@ -13,7 +13,8 @@ import type { FrameStreamEvent, FrameStreamInput } from '../shared/screencast';
 import { bindInput, contextHolds, editDraft, emptyDraft, followBatch, frameInScope, frameMatchesSession, sameTarget, type InputRequest } from './input-target';
 import { dropAll, droppedMessage, enqueueInput, nextInputSeq, settleBatch, splitText, takeBatch, type QueuedInput } from './input-queue';
 import { frameCache, retainFrameHost } from './frame-cache';
-import { bindFrameKeyboard, bindFrameWheel, cancelFrameComposition, focusFrame } from './web';
+import { FrameCanvas } from './frame-canvas';
+import { bindFrameKeyboard, bindFramePointer, bindFrameWheel, cancelFrameComposition, focusFrame } from './web';
 import { AddressField, BusyPill, InputDock, ModeSwitch, StageMessage, TabCountButton, useSheetPresence } from './chrome';
 import { computeViewportLayout, mapViewportPoint } from './viewport-geometry';
 import { BrowserOverview, recallFrame, rememberFrame, useAppForeground, useBrowserOverview } from './overview';
@@ -462,12 +463,15 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     return () => { cancelled = true; clearTimeout(timer); };
   }, [paused, appActive, session?.status, quality]);
 
-  // Auto-fit desktop custom viewport to fill the available panel stage without gray bars.
+  // Smart desktop auto-fit: fills wide panels 1:1; in narrow split panes (<960px), keeps a 960px minimum desktop width
+  // with aspect-ratio-matched height so pages never collapse into cramped layouts and still fill the pane without gray bars.
   useEffect(() => {
     if (!autoFit || compactChrome || !appActive || session?.status !== 'running' || session.devicePreset !== 'custom') return;
-    if (stageSize.width < 480 || stageSize.height < 360) return;
-    const targetW = Math.max(480, Math.min(2560, Math.floor(stageSize.width / 8) * 8));
-    const targetH = Math.max(360, Math.min(1600, Math.floor(stageSize.height / 8) * 8));
+    if (stageSize.width < 420 || stageSize.height < 320) return;
+    const rawW = Math.floor(stageSize.width / 8) * 8;
+    const targetW = Math.max(960, Math.min(2560, rawW));
+    const proportionalH = stageSize.width < targetW ? (targetW * stageSize.height) / stageSize.width : stageSize.height;
+    const targetH = Math.max(540, Math.min(1600, Math.floor(proportionalH / 8) * 8));
     if (Math.abs(targetW - session.width) < 16 && Math.abs(targetH - session.height) < 16) return;
     const timer = setTimeout(() => {
       const cur = sessionRef.current;
@@ -476,7 +480,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       void serialize(() => act({ workspaceId, action: { kind: 'fitStage', width: targetW, height: targetH } })).then((next) => {
         if (alive.current) { updateSession(next); if (!streamActiveRef.current) void refreshRef.current(true); }
       }, () => {});
-    }, 400);
+    }, 500);
     return () => clearTimeout(timer);
   }, [autoFit, compactChrome, appActive, session?.status, session?.devicePreset, session?.width, session?.height, stageSize.width, stageSize.height, serialize, act, workspaceId, updateSession]);
 
@@ -718,6 +722,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const canClick = canType && frameReady;
   const canAutoTakeover = !!agentControlled && frameLive && !session?.dialog;
   const geometry = computeViewportLayout({ containerWidth: stageSize.width, containerHeight: stageSize.height, frameWidth: frame?.width || session?.width || 0, frameHeight: frame?.height || session?.height || 0 });
+  const pointerGeometryRef = useRef({ geometry, width: frame?.width || session?.width || 0, height: frame?.height || session?.height || 0 });
+  pointerGeometryRef.current = { geometry, width: frame?.width || session?.width || 0, height: frame?.height || session?.height || 0 };
   controllerRef.current = { canControl, canType, canAutoTakeover, scale: geometry.scale > 0 ? 1 / geometry.scale : 1 };
   // The keyboard stays bound while you control the page, through picture refreshes; keys typed between pictures still count.
   const keyboardOn = !!manualMode && !session?.dialog;
@@ -731,6 +737,37 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     if (!keyboardOn || !frameNode) return;
     return bindFrameKeyboard(frameNode, (action) => enqueueLive(action), { onComposing, onComposed, onCompositionDropped: () => { compositionTarget.current = null; composingRef.current = false; if (alive.current) reportLoss(compositionDropped()); } });
   }, [keyboardOn, frameNode, enqueueLive, onComposing, onComposed, reportLoss]);
+  useEffect(() => {
+    if (!keyboardOn || !frameNode) return;
+    const toCss = (point: { x: number; y: number }) => {
+      const { geometry: g, width, height } = pointerGeometryRef.current;
+      return mapViewportPoint(point, g, { frameWidth: width, frameHeight: height });
+    };
+    return bindFramePointer(frameNode, {
+      onMove(point) {
+        if (!controllerRef.current.canControl) return;
+        const mapped = toCss(point);
+        if (mapped) enqueueLive({ kind: 'move', x: mapped.x, y: mapped.y });
+      },
+      onDragStart(point) {
+        if (!controllerRef.current.canControl) return;
+        suppressFrameClick.current = true;
+        const mapped = toCss(point);
+        if (mapped) enqueueLive({ kind: 'down', x: mapped.x, y: mapped.y, button: 'left' });
+      },
+      onDragMove(point) {
+        if (!controllerRef.current.canControl) return;
+        const mapped = toCss(point);
+        if (mapped) enqueueLive({ kind: 'move', x: mapped.x, y: mapped.y });
+      },
+      onDragEnd(point) {
+        if (!controllerRef.current.canControl) return;
+        suppressFrameClick.current = true;
+        const mapped = toCss(point);
+        if (mapped) enqueueLive({ kind: 'up', x: mapped.x, y: mapped.y, button: 'left' });
+      },
+    });
+  }, [keyboardOn, frameNode, enqueueLive]);
 
   function autoTakeover(then: AutoTakeoverAction, target: BrowserTarget | null) {
     if (autoTakeoverInFlight.current || actionBusyRef.current || !alive.current) return;
@@ -990,9 +1027,10 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
         onPressIn={(event) => { suppressFrameClick.current = false; pressTarget.current = displayedRef.current ? { ...displayedRef.current } : null; const { locationX, locationY } = event.nativeEvent; pressLocation.current = Number.isFinite(locationX) && Number.isFinite(locationY) ? { x: locationX, y: locationY } : null; }} onPress={pressFrame}
         style={shown ? { position: 'absolute', inset: 0, ...(agentControlled ? { cursor: 'auto' } : manualMode && !canClick ? webCursor('progress') : null) } : { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0 }}>
         {shown ? <View pointerEvents="none" style={{ position: 'absolute', left: geometry.offsetX, top: geometry.offsetY, width: geometry.imageWidth, height: geometry.imageHeight }}>
-          {loadedFrame && loadedFrame.id !== shown.id ? <Image key={loadedFrame.id} fadeDuration={0} accessibilityLabel={t("browserUi.previousPageView")} source={{ uri: loadedFrame.dataUrl }} resizeMode="contain" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }} /> : null}
-          <Image key={shown.id} fadeDuration={0} testID="server-browser-image" accessibilityLabel={t("browserUi.serverPage")} source={{ uri: shown.dataUrl }} resizeMode="contain" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }}
-            onLoad={() => { if (frameRef.current?.id === shown.id && frameInScope(shown, sessionRef.current)) { displayedRef.current = { tabId: shown.tabId, viewRevision: shown.viewRevision, ...(shown.inputScope ? { inputScope: shown.inputScope } : {}), ...(shown.documentScope ? { documentScope: shown.documentScope } : {}) }; setDisplayedId(shown.id); setLoadedFrame(shown); setStaleFrame(null); } }} onError={() => { setFrameError(t("browserUi.viewFailedToLoad")); clearFrame(); }} />
+          {Platform.OS !== 'web' && loadedFrame && loadedFrame.id !== shown.id ? <Image key={loadedFrame.id} fadeDuration={0} accessibilityLabel={t("browserUi.previousPageView")} source={{ uri: loadedFrame.dataUrl }} resizeMode="contain" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }} /> : null}
+          <FrameCanvas frameId={shown.id} dataUrl={shown.dataUrl} testID="server-browser-image" accessibilityLabel={t("browserUi.serverPage")}
+            onLoad={() => { if (frameRef.current?.id === shown.id && frameInScope(shown, sessionRef.current)) { displayedRef.current = { tabId: shown.tabId, viewRevision: shown.viewRevision, ...(shown.inputScope ? { inputScope: shown.inputScope } : {}), ...(shown.documentScope ? { documentScope: shown.documentScope } : {}) }; setDisplayedId(shown.id); setLoadedFrame(shown); setStaleFrame(null); } }}
+            onError={() => { setFrameError(t("browserUi.viewFailedToLoad")); clearFrame(); }} />
         </View> : null}
       </Pressable> : null}
       </SwipeShield>

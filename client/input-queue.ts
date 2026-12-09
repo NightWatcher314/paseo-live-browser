@@ -37,6 +37,7 @@ export function enqueueInput(queue: QueuedInput[], entry: QueuedInput): void {
   if (tail && !tail.done && !entry.done && sameTarget(tail.target, entry.target)) {
     if (tail.event.kind === 'text' && entry.event.kind === 'text' && tail.event.text.length + entry.event.text.length <= MAX_TEXT) { tail.event = { kind: 'text', text: tail.event.text + entry.event.text }; return; }
     if (tail.event.kind === 'scroll' && entry.event.kind === 'scroll') { tail.event = { kind: 'scroll', deltaX: clamp(tail.event.deltaX + entry.event.deltaX), deltaY: clamp(tail.event.deltaY + entry.event.deltaY) }; return; }
+    if (tail.event.kind === 'move' && entry.event.kind === 'move') { tail.event = entry.event; return; }
   }
   queue.push(entry);
 }

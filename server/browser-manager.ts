@@ -869,44 +869,66 @@ export class BrowserManager{
   signal:AbortSignal,
  ):void{
   const session=this.session(workspaceId);
-  const quality=options.quality==='smooth'?55:options.quality==='balanced'?75:85;
+  // Lightweight WebP during motion (~60 KB @ 2x Retina); auto-upgraded to crisp WebP Q92 after 280ms of stillness.
+  const motionQuality=options.quality==='smooth'?50:options.quality==='balanced'?65:75;
+  const settleQuality=options.quality==='smooth'?null:options.quality==='balanced'?85:92;
   const maxWidth=options.maxWidth?Math.max(64,Math.min(3840,Math.round(options.maxWidth))):3840;
   const maxHeight=options.maxHeight?Math.max(64,Math.min(2400,Math.round(options.maxHeight))):2400;
   const minIntervalMs=40;
   let activeCdp:BrowserCDPSession|null=null;
+  let activeFormat:'webp'|'jpeg'='webp';
   let attachedKey='';
   let knownRevision:string|undefined;
   let lastPushAt=0;
   let receivedForAttach=false;
+  let settleTimer:ReturnType<typeof setTimeout>|undefined;
+  let settleSeq=0;
   let closed=false;
   let syncing=false;
 
+  const clearSettle=()=>{if(settleTimer){clearTimeout(settleTimer);settleTimer=undefined;}settleSeq++;};
   const detach=async()=>{
+   clearSettle();
    const cdp=activeCdp;activeCdp=null;attachedKey='';receivedForAttach=false;
    if(!cdp)return;
    await cdp.send('Page.stopScreencast').catch(()=>{});
    await cdp.detach().catch(()=>{});
   };
 
-  const emitFrame=async(tabId:string,base64:string,cssWidth:number,cssHeight:number)=>{
+  const emitFrame=async(tabId:string,base64:string,cssWidth:number,cssHeight:number,mime:'image/webp'|'image/jpeg')=>{
    if(closed||signal.aborted||this.disposed)return;
    if(options.viewerId)session.viewers.set(options.viewerId,this.now());
    if(session.status!=='running'||session.activeId!==tabId||session.dialog)return;
    const viewRevision=session.viewRevision;
    const inputScope=this.inputScope(session);
    const documentScope=this.documentScope(session);
-   const id=createHash('sha256').update(tabId).update(viewRevision).update(base64).digest('hex').slice(0,24);
+   const id=createHash('sha256').update(tabId).update(viewRevision).update(mime).update(base64).digest('hex').slice(0,24);
    const frame={
     id,tabId,viewRevision,
     ...(inputScope?{inputScope}:{}),
     ...(documentScope?{documentScope}:{}),
-    dataUrl:`data:image/jpeg;base64,${base64}`,
+    dataUrl:`data:${mime};base64,${base64}`,
     width:cssWidth>0?cssWidth:session.width,
     height:cssHeight>0?cssHeight:session.height,
     capturedAt:Date.now(),
    };
    // Push the frame directly without calling this.state() on every frame (zero extra CDP round-trips).
    await push({frame,...(knownRevision?{sessionRevision:knownRevision}:{})});
+  };
+
+  const scheduleSettle=(cdp:BrowserCDPSession,tabId:string,w:number,h:number)=>{
+   if(!settleQuality)return;
+   clearSettle();
+   const seq=++settleSeq;
+   settleTimer=setTimeout(()=>{
+    settleTimer=undefined;
+    if(closed||signal.aborted||activeCdp!==cdp||seq!==settleSeq||session.status!=='running'||session.activeId!==tabId||session.dialog)return;
+    void cdp.send<{data?:string}>('Page.captureScreenshot',{format:activeFormat,quality:settleQuality,fromSurface:true,captureBeyondViewport:false}).then(async(res)=>{
+     if(!res?.data||closed||signal.aborted||activeCdp!==cdp||seq!==settleSeq)return;
+     await emitFrame(tabId,res.data,w,h,activeFormat==='webp'?'image/webp':'image/jpeg');
+    },()=>{});
+   },280);
+   settleTimer.unref?.();
   };
 
   const syncAttachment=async()=>{
@@ -925,7 +947,7 @@ export class BrowserManager{
     if(closed||signal.aborted||this.disposed)return;
     const cdp=await session.context.newCDPSession(page);
     if(closed||signal.aborted||this.disposed||session.activeId!==tabId){await cdp.detach().catch(()=>{});return;}
-    activeCdp=cdp;attachedKey=key;receivedForAttach=false;
+    activeCdp=cdp;attachedKey=key;receivedForAttach=false;activeFormat='webp';
     let ackChain=Promise.resolve();
     cdp.on?.('Page.screencastFrame',(raw:unknown)=>{
      const ev=raw as {data?:string;sessionId?:number;metadata?:{deviceWidth?:number;deviceHeight?:number}};
@@ -933,6 +955,7 @@ export class BrowserManager{
      const sid=ev.sessionId,data=ev.data;
      const w=ev.metadata?.deviceWidth??session.width,h=ev.metadata?.deviceHeight??session.height;
      receivedForAttach=true;
+     clearSettle();
      ackChain=ackChain.then(async()=>{
       if(closed||signal.aborted||activeCdp!==cdp)return;
       try{
@@ -940,24 +963,31 @@ export class BrowserManager{
        if(gap>0)await sleep(gap);
        if(closed||signal.aborted||activeCdp!==cdp)return;
        lastPushAt=Date.now();
-       await emitFrame(tabId,data,w,h);
+       await emitFrame(tabId,data,w,h,activeFormat==='webp'?'image/webp':'image/jpeg');
+       scheduleSettle(cdp,tabId,w,h);
       }catch{}
       if(!closed&&!signal.aborted&&activeCdp===cdp){
        await cdp.send('Page.screencastFrameAck',{sessionId:sid}).catch(()=>{});
       }
      });
     });
-    await cdp.send('Page.startScreencast',{format:'jpeg',quality,maxWidth,maxHeight,everyNthFrame:1});
-    // Send session metadata once on attach; only take a fallback snapshot if screencast has not painted within 180ms.
+    try{
+     await cdp.send('Page.startScreencast',{format:'webp',quality:motionQuality,maxWidth,maxHeight,everyNthFrame:1});
+    }catch{
+     activeFormat='jpeg';
+     await cdp.send('Page.startScreencast',{format:'jpeg',quality:motionQuality,maxWidth,maxHeight,everyNthFrame:1});
+    }
+    // Send session metadata once on attach; only take a fallback crisp WebP snapshot if screencast has not painted within 180ms.
     try{
      const metaOnly=await this.frameResult(workspaceId,null,knownRevision);
      knownRevision=metaOnly.sessionRevision;
      if(metaOnly.session&&!closed&&!signal.aborted)await push(metaOnly);
      await sleep(180);
      if(!receivedForAttach&&!closed&&!signal.aborted&&activeCdp===cdp){
-      const initial=await this.frame(workspaceId,null,options.quality,{maxWidth,maxHeight,sessionRevision:knownRevision,viewerId:options.viewerId});
-      knownRevision=initial.sessionRevision;
-      if(initial.frame&&!closed&&!signal.aborted)await push(initial);
+      const res=await cdp.send<{data?:string}>('Page.captureScreenshot',{format:activeFormat,quality:settleQuality??motionQuality,fromSurface:true,captureBeyondViewport:false}).catch(()=>null);
+      if(res?.data&&!closed&&!signal.aborted&&activeCdp===cdp){
+       await emitFrame(tabId,res.data,session.width,session.height,activeFormat==='webp'?'image/webp':'image/jpeg');
+      }
      }
     }catch{}
    }catch{
@@ -1029,7 +1059,8 @@ export class BrowserManager{
    session.inputSeqs.delete(request.viewerId);session.inputSeqs.set(request.viewerId,request.seq);
    if(session.inputSeqs.size>64){const [forgotten,seq]=session.inputSeqs.entries().next().value!;session.inputSeqs.delete(forgotten);session.inputSeqFloor=Math.max(session.inputSeqFloor,seq);}
    const scope=this.inputScope(session),tabId=session.activeId!,generation=session.generation;
-   const activityId=session.activity.continue('manual',first.kind,this.activityPage(session,tabId));
+   const hoverOnly=request.events.every(event=>event.kind==='move');
+   const activityId=hoverOnly?null:session.activity.continue('manual',first.kind,this.activityPage(session,tabId));
    session.manualOps++;
    try{
     for(const event of request.events){
@@ -1046,9 +1077,9 @@ export class BrowserManager{
     }
    }catch(error){
     if(generation===session.generation&&!session.stopping)session.error=safeFailure(error);
-    this.invalidateView(session);await this.finishActivity(session,activityId,true,tabId);throw error;
+    if(!hoverOnly)this.invalidateView(session);if(activityId)await this.finishActivity(session,activityId,true,tabId);throw error;
    }finally{session.manualOps--;}
-   this.invalidateView(session);if(applied)session.error=null;await this.finishActivity(session,activityId,applied===0,tabId);
+   if(!hoverOnly)this.invalidateView(session);if(applied)session.error=null;if(activityId)await this.finishActivity(session,activityId,applied===0,tabId);
    const done=applied===request.events.length;
    return reply(done?'applied':'stale',done&&this.inputScope(session)===scope?scope:null);
   };
@@ -1059,6 +1090,9 @@ export class BrowserManager{
  }
  private async dispatchInput(page:Page,event:BrowserInputEvent):Promise<void>{
   if(event.kind==='click')await page.mouse.click(event.x,event.y);
+  else if(event.kind==='move')await page.mouse.move(event.x,event.y);
+  else if(event.kind==='down'){await page.mouse.move(event.x,event.y);await page.mouse.down(event.button?{button:event.button}:undefined);}
+  else if(event.kind==='up'){await page.mouse.move(event.x,event.y);await page.mouse.up(event.button?{button:event.button}:undefined);}
   else if(event.kind==='scroll')await page.mouse.wheel(event.deltaX,event.deltaY);
   else if(event.kind==='text')await page.keyboard.insertText(event.text);
   else await page.keyboard.press(event.key);

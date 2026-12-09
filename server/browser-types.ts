@@ -32,7 +32,13 @@ export interface BrowserPage {
   screenshot(options:{type:'jpeg';quality:number;timeout:number}):Promise<Buffer>;
   bringToFront():Promise<void>;
   close():Promise<void>;
-  mouse:{click(x:number,y:number):Promise<void>;wheel(deltaX:number,deltaY:number):Promise<void>};
+  mouse:{
+    click(x:number,y:number):Promise<void>;
+    move(x:number,y:number):Promise<void>;
+    down(options?:{button?:'left'|'right'|'middle'}):Promise<void>;
+    up(options?:{button?:'left'|'right'|'middle'}):Promise<void>;
+    wheel(deltaX:number,deltaY:number):Promise<void>;
+  };
   keyboard:{insertText(text:string):Promise<void>;press(key:string):Promise<void>};
 }
 export interface BrowserCookie {

@@ -149,8 +149,37 @@ test('auto-takeover click/scroll/tab, quiet fitStage, and real CDP Page.startScr
     controller.abort();
     const withFrames = streamed.filter((item) => item.frame);
     assert(withFrames.length >= 3, `expected at least 3 live screencast frames, got ${withFrames.length}`);
-    assert(withFrames.every((item) => item.frame!.dataUrl.startsWith('data:image/jpeg;base64,')), 'screencast delivers valid JPEG data URLs');
+    assert(
+      withFrames.every((item) => item.frame!.dataUrl.startsWith('data:image/webp;base64,') || item.frame!.dataUrl.startsWith('data:image/jpeg;base64,')),
+      'screencast delivers valid WebP/JPEG data URLs',
+    );
     assert.equal(withFrames[0].frame!.width, 1360, 'frame CSS width stays aligned with viewport');
+
+    // 6. Pure hover (move) does not invalidate viewRevision, and down/move/up drag events work cleanly.
+    const snap = (await manager.frame('ux', null, 'sharp')).frame!;
+    const hoverTarget = { tabId: snap.tabId, viewRevision: snap.viewRevision, inputScope: snap.inputScope };
+    const hoverRes = await manager.input('ux', {
+      workspaceId: 'ux',
+      viewerId: 'ptr-viewer',
+      seq: 1,
+      target: hoverTarget,
+      events: [{ kind: 'move', x: 90, y: 95 }],
+    });
+    assert.equal(hoverRes.status, 'applied');
+    assert.equal(hoverRes.session.viewRevision, snap.viewRevision, 'pure hover must not invalidate viewRevision for the next click');
+    const dragRes = await manager.input('ux', {
+      workspaceId: 'ux',
+      viewerId: 'ptr-viewer',
+      seq: 2,
+      target: { tabId: snap.tabId, viewRevision: hoverRes.session.viewRevision!, inputScope: hoverRes.continuation ?? hoverRes.session.inputScope ?? undefined },
+      events: [
+        { kind: 'down', x: 65, y: 90, button: 'left' },
+        { kind: 'move', x: 180, y: 90 },
+        { kind: 'up', x: 180, y: 90, button: 'left' },
+      ],
+    });
+    assert.equal(dragRes.status, 'applied');
+    assert.equal(dragRes.applied, 3);
   } finally {
     await manager.close();
     site.closeAllConnections();

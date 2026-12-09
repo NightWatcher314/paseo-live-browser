@@ -77,9 +77,13 @@ export const actionSchema = z.discriminatedUnion('kind',[
   ])}),
 ]);
 export const actionRpc = defineRpc({name:'browser.action',input:z.object({workspaceId:workspaceIdSchema,action:actionSchema,target:targetSchema.optional()}),output:sessionSchema});
-export const inputKeySchema = z.enum(['Enter','Tab','Escape','Backspace','Control+A','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
+export const inputKeySchema = z.enum(['Enter','Tab','Escape','Backspace','Delete','Home','End','PageUp','PageDown','Control+A','Control+C','Control+X','Control+Z','Control+Shift+Z','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
+export const mouseButtonSchema = z.enum(['left','right','middle']);
 export const inputEventSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('click'),x:z.number().finite(),y:z.number().finite()}),
+  z.object({kind:z.literal('move'),x:z.number().finite(),y:z.number().finite()}),
+  z.object({kind:z.literal('down'),x:z.number().finite(),y:z.number().finite(),button:mouseButtonSchema.optional()}),
+  z.object({kind:z.literal('up'),x:z.number().finite(),y:z.number().finite(),button:mouseButtonSchema.optional()}),
   z.object({kind:z.literal('scroll'),deltaX:z.number().min(-3000).max(3000),deltaY:z.number().min(-3000).max(3000)}),
   z.object({kind:z.literal('text'),text:z.string().min(1).max(10000)}),
   z.object({kind:z.literal('key'),key:inputKeySchema}),

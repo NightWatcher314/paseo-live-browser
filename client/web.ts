@@ -53,8 +53,10 @@ type DomElement = {
   blur?(): void;
   ownerDocument?: { activeElement: unknown; createElement(tag: 'textarea'): DomElement; addEventListener(name: string, callback: Listener, options?: { capture: boolean }): void; removeEventListener(name: string, callback: Listener, options?: { capture: boolean }): void };
 };
-export type ViewportKeyboardAction = { kind: 'text'; text: string } | { kind: 'key'; key: 'Enter' | 'Tab' | 'Backspace' | 'Escape' | 'Control+A' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' };
-const SPECIAL_KEYS = ['Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+export type ViewportKeyboardAction =
+  | { kind: 'text'; text: string }
+  | { kind: 'key'; key: 'Enter' | 'Tab' | 'Backspace' | 'Delete' | 'Home' | 'End' | 'PageUp' | 'PageDown' | 'Escape' | 'Control+A' | 'Control+C' | 'Control+X' | 'Control+Z' | 'Control+Shift+Z' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' };
+const SPECIAL_KEYS = ['Enter', 'Tab', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
 /**
  * Each frame node carries one invisible 1 px textarea: the keyboard and IME target while you type on the picture, so
@@ -116,9 +118,13 @@ export function bindFrameKeyboard(node: unknown, onInput: (action: ViewportKeybo
     if (event.altKey) return;
     let action: ViewportKeyboardAction | null = null;
     if (event.ctrlKey || event.metaKey) {
-      if (event.key.toLowerCase() === 'a') action = { kind: 'key', key: 'Control+A' };
+      const lower = event.key.toLowerCase();
+      if (lower === 'a') action = { kind: 'key', key: 'Control+A' };
+      else if (lower === 'c') action = { kind: 'key', key: 'Control+C' };
+      else if (lower === 'x') action = { kind: 'key', key: 'Control+X' };
+      else if (lower === 'z') action = { kind: 'key', key: event.shiftKey ? 'Control+Shift+Z' : 'Control+Z' };
       // Ctrl/⌘+V goes on to the paste event, which carries plain text; other shortcuts stay with the host.
-      else { if (event.key.toLowerCase() === 'v') event.stopPropagation(); return; }
+      else { if (lower === 'v') event.stopPropagation(); return; }
     } else if (SPECIAL_KEYS.includes(event.key)) {
       if (event.shiftKey && event.key === 'Tab') return;
       action = { kind: 'key', key: event.key as Extract<ViewportKeyboardAction, { kind: 'key' }>['key'] };
@@ -217,6 +223,111 @@ export function focusFrame(node: unknown, at?: { x: number; y: number }): void {
   // A press on the picture is the viewer choosing this page: a released slot takes keys again.
   slot.sink.disabled = false;
   slot.sink.focus?.({ preventScroll: true });
+}
+
+type PointerEventShape = {
+  pointerType?: string;
+  button: number;
+  buttons: number;
+  clientX: number;
+  clientY: number;
+  preventDefault(): void;
+};
+type PointerElement = {
+  getBoundingClientRect(): { left: number; top: number };
+  addEventListener(name: string, callback: (event: PointerEventShape) => void): void;
+  removeEventListener(name: string, callback: (event: PointerEventShape) => void): void;
+  ownerDocument?: {
+    addEventListener(name: string, callback: (event: PointerEventShape) => void): void;
+    removeEventListener(name: string, callback: (event: PointerEventShape) => void): void;
+  };
+};
+
+/**
+ * Desktop mouse hover (throttled) and click-drag / text-selection forwarding on web hosts.
+ * Distinguishes small clicks (<= 5px, left to React Native Pressable) from drags (> 5px, forwarded as down/move/up).
+ */
+export function bindFramePointer(
+  node: unknown,
+  handlers: {
+    onMove(point: { x: number; y: number }): void;
+    onDragStart(point: { x: number; y: number }): void;
+    onDragMove(point: { x: number; y: number }): void;
+    onDragEnd(point: { x: number; y: number }): void;
+  },
+): () => void {
+  if (Platform.OS !== 'web' || !node || typeof (node as PointerElement).addEventListener !== 'function' || typeof (node as PointerElement).getBoundingClientRect !== 'function') {
+    return () => {};
+  }
+  const element = node as PointerElement;
+  const doc = element.ownerDocument;
+  const DRAG_THRESHOLD = 5;
+  let lastHoverAt = 0;
+  let lastDragAt = 0;
+  let downAt: { x: number; y: number } | null = null;
+  let dragging = false;
+
+  const localPoint = (event: PointerEventShape): { x: number; y: number } | null => {
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return null;
+    const rect = element.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  const onPointerDown = (event: PointerEventShape) => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    downAt = localPoint(event);
+    dragging = false;
+  };
+
+  const onPointerMove = (event: PointerEventShape) => {
+    if (event.pointerType === 'touch') return;
+    const point = localPoint(event);
+    if (!point) return;
+    const now = Date.now();
+    if (downAt && (event.buttons & 1) === 1) {
+      if (!dragging) {
+        if (Math.hypot(point.x - downAt.x, point.y - downAt.y) <= DRAG_THRESHOLD) return;
+        dragging = true;
+        lastDragAt = now;
+        handlers.onDragStart(downAt);
+        handlers.onDragMove(point);
+        return;
+      }
+      if (now - lastDragAt >= 40) {
+        lastDragAt = now;
+        handlers.onDragMove(point);
+      }
+      return;
+    }
+    if (!dragging && event.buttons === 0 && now - lastHoverAt >= 75) {
+      lastHoverAt = now;
+      handlers.onMove(point);
+    }
+  };
+
+  const finishDrag = (event: PointerEventShape) => {
+    if (!downAt) return;
+    const wasDragging = dragging;
+    downAt = null;
+    dragging = false;
+    if (!wasDragging) return;
+    const point = localPoint(event);
+    if (point) handlers.onDragEnd(point);
+  };
+
+  element.addEventListener('pointerdown', onPointerDown);
+  element.addEventListener('pointermove', onPointerMove);
+  doc?.addEventListener('pointermove', onPointerMove);
+  doc?.addEventListener('pointerup', finishDrag);
+  doc?.addEventListener('pointercancel', finishDrag);
+
+  return () => {
+    element.removeEventListener('pointerdown', onPointerDown);
+    element.removeEventListener('pointermove', onPointerMove);
+    doc?.removeEventListener('pointermove', onPointerMove);
+    doc?.removeEventListener('pointerup', finishDrag);
+    doc?.removeEventListener('pointercancel', finishDrag);
+  };
 }
 
 /** Whether keyboard focus is in the frame (its node or its IME slot). */
