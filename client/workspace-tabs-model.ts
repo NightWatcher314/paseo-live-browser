@@ -1,28 +1,37 @@
 import type { PluginClientContext } from '@getpaseo/plugin/client';
-import { actionRpc, startRpc, stateRpc } from '../shared/browser';
 import { onTextChange } from '../shared/i18n';
 import { t } from '../shared/text';
-import type { WorkspacePanelParams } from '../shared/workspace-tabs';
+import {
+  browserActivitySubscription,
+  type BrowserActivityEvent,
+  type WorkspacePanelParams,
+} from '../shared/workspace-tabs';
 
 export type WorkspaceLayoutPlacement =
   | { type: 'focused' }
-  | { type: 'explorer' }
-  | { type: 'beside' };
+  | { type: 'explorer' };
 
 export type WorkspaceLayoutOpenOptions = {
   placement?: WorkspaceLayoutPlacement;
   intent?: 'reveal' | 'background' | 'new';
 };
 
-export type WorkspaceLayoutHandle = {
-  open(target: { panelId: string; params?: Record<string, string | number | undefined> }, options?: WorkspaceLayoutOpenOptions): { tabId: string; paneId: string | null };
+export type WorkspaceLayoutTab = {
+  id: string;
+  panelId: string;
 };
 
-export type HeaderButtonMenuItem = {
-  kind: 'item';
-  id: string;
-  title: string;
-  behavior: { kind: 'action'; onPress(): void };
+export type WorkspaceLayoutSnapshot = {
+  tabs: readonly WorkspaceLayoutTab[];
+};
+
+export type WorkspaceLayoutHandle = {
+  get(): WorkspaceLayoutSnapshot;
+  subscribe(listener: () => void): () => void;
+  open(
+    target: { panelId: string; params?: Record<string, string | number | undefined> },
+    options?: WorkspaceLayoutOpenOptions,
+  ): { tabId: string; paneId: string | null };
 };
 
 export type HeaderButtonConfig = {
@@ -30,9 +39,7 @@ export type HeaderButtonConfig = {
   icon: string;
   label?: string;
   visible?: boolean;
-  behavior:
-    | { kind: 'action'; onPress(): void }
-    | { kind: 'menu'; items: HeaderButtonMenuItem[] };
+  behavior: { kind: 'action'; onPress(): void };
 };
 
 export type HeaderButtonRegistration = {
@@ -48,10 +55,23 @@ type WorkspaceListSubscription = {
   release(): Promise<void> | void;
 };
 
+type SubscriptionHandle = (() => void) & {
+  ready?: Promise<void>;
+  release?: () => Promise<void> | void;
+};
+
 export type ClientWithWorkspaceTabs = PluginClientContext & {
   workspaceLayout?: (workspaceId: string) => WorkspaceLayoutHandle;
-  openPanel?: (panelId: string, options?: { workspaceId?: string; location?: 'workspace' | 'explorer'; params?: Record<string, string | number | undefined> }) => void;
+  openPanel?: (
+    panelId: string,
+    options?: { workspaceId?: string; location?: 'workspace' | 'explorer'; params?: Record<string, string | number | undefined> },
+  ) => void;
   addHeaderButton?: (contribution: { id: string; workspaceId: string; button: HeaderButtonConfig }) => HeaderButtonRegistration;
+  subscribe?: (
+    contract: typeof browserActivitySubscription,
+    input: Record<string, never>,
+    onEvent: (event: BrowserActivityEvent) => void,
+  ) => SubscriptionHandle;
   paseo?: {
     workspaces?: {
       list?: (options: { subscribe: Record<string, never> }) => Promise<{ entries?: Array<{ id: string }>; subscription: WorkspaceListSubscription }>;
@@ -59,13 +79,25 @@ export type ClientWithWorkspaceTabs = PluginClientContext & {
   };
 };
 
+export function isBrowserPanelId(panelId: string | null | undefined): boolean {
+  return panelId === 'server-browser' || Boolean(panelId && panelId.endsWith('/server-browser'));
+}
+
+export function hasOpenBrowserTab(layout: WorkspaceLayoutHandle): boolean {
+  try {
+    return layout.get().tabs.some((tab) => isBrowserPanelId(tab.panelId));
+  } catch {
+    return false;
+  }
+}
+
 /** Open the workspace browser panel via Paseo 0.19+ workspaceLayout, falling back to openPanel on older hosts. */
 export function openWorkspaceBrowserPanel(
   client: ClientWithWorkspaceTabs,
   workspaceId: string,
   options: {
     location?: 'workspace' | 'explorer';
-    intent?: 'reveal' | 'background' | 'new';
+    intent?: 'reveal' | 'background';
     params?: WorkspacePanelParams;
     fallbackOpenPanel?: (panelId: string) => void;
   } = {},
@@ -87,113 +119,111 @@ export function openWorkspaceBrowserPanel(
     }
   }
   if (typeof client.openPanel === 'function') {
-    client.openPanel('server-browser', { workspaceId, ...(location === 'explorer' ? { location: 'explorer' } : {}), ...(params ? { params } : {}) });
+    client.openPanel('server-browser', {
+      workspaceId,
+      ...(location === 'explorer' ? { location: 'explorer' } : {}),
+      ...(params ? { params } : {}),
+    });
     return;
   }
   options.fallbackOpenPanel?.('server-browser');
 }
 
 /**
- * Create a new Chrome tab inside the workspace's shared browser (starting the browser first if idle),
- * then open it as its own independent Paseo workspace tab.
+ * Unified workspace browser UX controller:
+ * 1. One-click workspace header button that directly reveals/focuses the workspace browser (reusing its pane).
+ * 2. Live daemon subscription (`browser.agent_activity`) that automatically opens the workspace browser tab
+ *    in the background when an Agent starts or uses the browser, while respecting manual tab dismissal
+ *    for the remainder of that browser generation.
  */
-export async function openNewWorkspaceBrowserTab(
-  client: ClientWithWorkspaceTabs,
-  workspaceId: string,
-  options: { url?: string; location?: 'workspace' | 'explorer'; fallbackOpenPanel?: (panelId: string) => void } = {},
-): Promise<void> {
-  try {
-    let session = await client.rpc(stateRpc, { workspaceId });
-    if (session.status !== 'running') {
-      session = await client.rpc(startRpc, { workspaceId });
-    }
-    const created = await client.rpc(actionRpc, {
-      workspaceId,
-      action: options.url ? { kind: 'newTab', url: options.url } : { kind: 'newTab' },
-    });
-    const createdTabId = created.activeTabId || created.tabs[created.tabs.length - 1]?.id;
-    const createdTab = createdTabId ? created.tabs.find((item) => item.id === createdTabId) : undefined;
-    openWorkspaceBrowserPanel(client, workspaceId, {
-      location: options.location ?? 'workspace',
-      intent: 'new',
-      params: createdTabId
-        ? { tabId: createdTabId, ...(createdTab?.title ? { title: createdTab.title } : {}) }
-        : (options.url ? { url: options.url } : undefined),
-      fallbackOpenPanel: options.fallbackOpenPanel,
-    });
-  } catch {
-    openWorkspaceBrowserPanel(client, workspaceId, {
-      location: options.location ?? 'workspace',
-      intent: 'reveal',
-      params: options.url ? { url: options.url } : undefined,
-      fallbackOpenPanel: options.fallbackOpenPanel,
-    });
-  }
-}
-
-/**
- * Register a Server Browser quick menu button in the header of every workspace:
- * - Open in right-side Explorer (side-by-side with agent chat)
- * - Open as a main workspace tab
- * - New independent browser workspace tab
- */
-export function contributeBrowserHeaderButtons(client: ClientWithWorkspaceTabs): () => void {
-  if (typeof client.addHeaderButton !== 'function' || typeof client.paseo?.workspaces?.list !== 'function') {
-    return () => {};
-  }
+export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspaceTabs): {
+  clearDismissal(workspaceId: string): void;
+  dispose(): void;
+} {
   const buttons = new Map<string, HeaderButtonRegistration>();
+  const dismissedGeneration = new Map<string, number>();
+  const closeWatchers = new Map<string, () => void>();
   let stopped = false;
-  let stopList = () => {};
+  let stopWorkspaces = () => {};
+  let stopActivity: SubscriptionHandle | undefined;
+
+  const clearCloseWatcher = (workspaceId: string) => {
+    closeWatchers.get(workspaceId)?.();
+    closeWatchers.delete(workspaceId);
+  };
+
+  const watchForManualClose = (workspaceId: string, generation: number, layout: WorkspaceLayoutHandle) => {
+    clearCloseWatcher(workspaceId);
+    let sawOpen = hasOpenBrowserTab(layout);
+    const unsub = layout.subscribe(() => {
+      const openNow = hasOpenBrowserTab(layout);
+      if (openNow) {
+        sawOpen = true;
+      } else if (sawOpen) {
+        dismissedGeneration.set(workspaceId, generation);
+        clearCloseWatcher(workspaceId);
+      }
+    });
+    closeWatchers.set(workspaceId, unsub);
+  };
+
+  const clearDismissal = (workspaceId: string) => {
+    dismissedGeneration.delete(workspaceId);
+    clearCloseWatcher(workspaceId);
+  };
+
+  const handleAgentActivity = ({ workspaceId, generation, autoOpenTab }: BrowserActivityEvent) => {
+    if (stopped || autoOpenTab === 'off') return;
+    if (dismissedGeneration.get(workspaceId) === generation) return;
+    if (typeof client.workspaceLayout !== 'function') {
+      openWorkspaceBrowserPanel(client, workspaceId, {
+        location: autoOpenTab === 'explorer' ? 'explorer' : 'workspace',
+        intent: autoOpenTab === 'explorer' ? 'reveal' : 'background',
+      });
+      return;
+    }
+    const layout = client.workspaceLayout(workspaceId);
+    if (hasOpenBrowserTab(layout)) {
+      watchForManualClose(workspaceId, generation, layout);
+      return;
+    }
+    openWorkspaceBrowserPanel(client, workspaceId, {
+      location: autoOpenTab === 'explorer' ? 'explorer' : 'workspace',
+      intent: autoOpenTab === 'explorer' ? 'reveal' : 'background',
+    });
+    watchForManualClose(workspaceId, generation, layout);
+  };
+
+  if (typeof client.subscribe === 'function') {
+    stopActivity = client.subscribe(browserActivitySubscription, {}, handleAgentActivity);
+    stopActivity.ready?.catch(() => {});
+  }
 
   const buildButton = (workspaceId: string): HeaderButtonConfig => ({
     title: t('boot.name'),
     icon: 'MonitorSmartphone',
     behavior: {
-      kind: 'menu',
-      items: [
-        {
-          kind: 'item',
-          id: 'open-explorer',
-          title: t('boot.headerOpenExplorer'),
-          behavior: {
-            kind: 'action',
-            onPress: () => openWorkspaceBrowserPanel(client, workspaceId, { location: 'explorer', intent: 'reveal' }),
-          },
-        },
-        {
-          kind: 'item',
-          id: 'open-workspace',
-          title: t('boot.headerOpenTab'),
-          behavior: {
-            kind: 'action',
-            onPress: () => openWorkspaceBrowserPanel(client, workspaceId, { location: 'workspace', intent: 'reveal' }),
-          },
-        },
-        {
-          kind: 'item',
-          id: 'new-browser-tab',
-          title: t('boot.headerNewTab'),
-          behavior: {
-            kind: 'action',
-            onPress: () => { void openNewWorkspaceBrowserTab(client, workspaceId); },
-          },
-        },
-      ],
+      kind: 'action',
+      onPress: () => {
+        clearDismissal(workspaceId);
+        openWorkspaceBrowserPanel(client, workspaceId, { location: 'workspace', intent: 'reveal' });
+      },
     },
   });
 
-  const add = (workspaceId: string) => {
-    if (stopped || buttons.has(workspaceId)) return;
-    buttons.set(workspaceId, client.addHeaderButton!({
+  const addButton = (workspaceId: string) => {
+    if (stopped || buttons.has(workspaceId) || typeof client.addHeaderButton !== 'function') return;
+    buttons.set(workspaceId, client.addHeaderButton({
       id: 'server-browser',
       workspaceId,
       button: buildButton(workspaceId),
     }));
   };
 
-  const drop = (workspaceId: string) => {
+  const dropWorkspace = (workspaceId: string) => {
     buttons.get(workspaceId)?.remove();
     buttons.delete(workspaceId);
+    clearDismissal(workspaceId);
   };
 
   const stopText = onTextChange(() => {
@@ -203,35 +233,42 @@ export function contributeBrowserHeaderButtons(client: ClientWithWorkspaceTabs):
     }
   });
 
-  void client.paseo.workspaces.list({ subscribe: {} }).then(({ entries, subscription }) => {
-    if (stopped) {
-      void subscription.release();
-      return;
-    }
-    for (const entry of entries ?? []) add(entry.id);
-    const unsubscribe = subscription.subscribe({
-      snapshot: ({ entries: nextEntries }) => {
-        const ids = new Set(nextEntries.map((entry) => entry.id));
-        for (const id of [...buttons.keys()]) if (!ids.has(id)) drop(id);
-        for (const id of ids) add(id);
-      },
-      update: (message) => {
-        if (message.type !== 'workspace_update') return;
-        const payload = message.payload as { kind?: string; workspace?: { id?: string }; id?: string };
-        if (payload.kind === 'upsert' && payload.workspace?.id) add(payload.workspace.id);
-        else if (payload.id) drop(payload.id);
-      },
-    });
-    stopList = () => {
-      unsubscribe();
-      void subscription.release();
-    };
-  }).catch(() => {});
+  if (typeof client.addHeaderButton === 'function' && typeof client.paseo?.workspaces?.list === 'function') {
+    void client.paseo.workspaces.list({ subscribe: {} }).then(({ entries, subscription }) => {
+      if (stopped) {
+        void subscription.release();
+        return;
+      }
+      for (const entry of entries ?? []) addButton(entry.id);
+      const unsubscribe = subscription.subscribe({
+        snapshot: ({ entries: nextEntries }) => {
+          const ids = new Set(nextEntries.map((entry) => entry.id));
+          for (const id of [...buttons.keys()]) if (!ids.has(id)) dropWorkspace(id);
+          for (const id of ids) addButton(id);
+        },
+        update: (message) => {
+          if (message.type !== 'workspace_update') return;
+          const payload = message.payload as { kind?: string; workspace?: { id?: string }; id?: string };
+          if (payload.kind === 'upsert' && payload.workspace?.id) addButton(payload.workspace.id);
+          else if (payload.id) dropWorkspace(payload.id);
+        },
+      });
+      stopWorkspaces = () => {
+        unsubscribe();
+        void subscription.release();
+      };
+    }).catch(() => {});
+  }
 
-  return () => {
-    stopped = true;
-    stopText();
-    stopList();
-    for (const id of [...buttons.keys()]) drop(id);
+  return {
+    clearDismissal,
+    dispose() {
+      stopped = true;
+      stopText();
+      stopWorkspaces();
+      stopActivity?.();
+      for (const id of [...closeWatchers.keys()]) clearCloseWatcher(id);
+      for (const id of [...buttons.keys()]) dropWorkspace(id);
+    },
   };
 }

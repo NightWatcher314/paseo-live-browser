@@ -121,6 +121,16 @@ export class BrowserManager{
  private workspaceLabels=new Map<string,string>();
  /** In automatic mode, set once Chromium failed to start with its sandbox and started without it on this host. */
  private sandboxUnavailable:string|null=null;
+ private agentActivityListeners=new Set<(event:{workspaceId:string;generation:number})=>void>();
+ onAgentActivity(listener:(event:{workspaceId:string;generation:number})=>void):()=>void{
+  this.agentActivityListeners.add(listener);
+  return ()=>{this.agentActivityListeners.delete(listener);};
+ }
+ private notifyAgentActivity(session:LiveSession):void{
+  if(this.disposed||session.status!=='running')return;
+  const event={workspaceId:session.workspaceId,generation:session.generation};
+  for(const listener of [...this.agentActivityListeners]){try{listener(event);}catch{}}
+ }
  constructor(options:BrowserManagerOptions={}){
   this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});void this.refreshDemoText(session);}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
@@ -329,8 +339,8 @@ export class BrowserManager{
    if(session.status!=='running'||session.stopping){reply(409,{error:t('serverError.notReady')});return;}
    if(!input.owner||typeof input.owner!=='string'||!Number.isInteger(input.pid)||input.pid!<=0){reply(400,{error:t('serverError.invalidOwner')});return;}
    this.purgeLeases(session);const route=request.url;
-   if(route==='/read'){reply(200,await this.read(session.workspaceId,readPageInputSchema.parse({...input,workspaceId:session.workspaceId}),'agent'));return;}
-   if(route==='/diagnostics'){reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
+   if(route==='/read'){this.notifyAgentActivity(session);reply(200,await this.read(session.workspaceId,readPageInputSchema.parse({...input,workspaceId:session.workspaceId}),'agent'));return;}
+   if(route==='/diagnostics'){this.notifyAgentActivity(session);reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
    if(route==='/dialog'){
     if(session.mode!=='agent')throw new Error(t('serverError.manualDialog'));
     if(typeof input.accept!=='boolean'||(input.promptText!==undefined&&(typeof input.promptText!=='string'||input.promptText.length>10000)))throw new Error(t('serverError.invalidDialog'));
@@ -369,6 +379,7 @@ export class BrowserManager{
      lease.activityId=session.activity.start('agent',input.toolName,this.activityPage(session,lease.activityTargetId),input.tabAction);
      if(lease.write)this.endInputStream(session);
      lease.expiresAt=this.now()+this.budgets.leaseTtlMs;session.leases.set(lease.id,lease);
+     this.notifyAgentActivity(session);
      response.once('close',()=>{if(!response.writableFinished)this.revokeLease(session,lease.id);});
      reply(200,{...view,...(url?{url}:{})});
     }finally{session.controlPending=false;}return;
@@ -673,6 +684,7 @@ export class BrowserManager{
   const wasIdle=session.status==='idle'&&!session.starting;
   if(session.status!=='running')await this.start(workspaceId);
   if(wasIdle&&session.status==='running'&&session.mode!=='agent'){session.mode='agent';this.endInputStream(session);await this.persist(session);}
+  this.notifyAgentActivity(session);
   return {ok:true,workspaceId,mode:session.mode,metadataPath:this.metadataPath(workspaceId)};
  }
  private sanitizeCookies(raw:unknown):BrowserCookie[]{

@@ -1,32 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { PluginServerContext } from '@getpaseo/plugin/server';
+import contributeServer from '../index.server';
+import type { BrowserManager } from '../server/browser-manager';
 import {
+  browserActivitySubscription,
   compactTabTitle,
   formatWorkspaceTabTitle,
   normalizeSlashBrowserUrl,
-  workspacePanelIdentity,
   workspacePanelParamsSchema,
+  type BrowserActivityEvent,
 } from '../shared/workspace-tabs';
 import {
-  contributeBrowserHeaderButtons,
-  openNewWorkspaceBrowserTab,
+  contributeWorkspaceBrowserAutomation,
+  isBrowserPanelId,
   openWorkspaceBrowserPanel,
   type ClientWithWorkspaceTabs,
   type HeaderButtonConfig,
+  type WorkspaceLayoutTab,
 } from '../client/workspace-tabs-model';
 
-test('workspacePanelParamsSchema accepts empty object and tabId/url/title params', () => {
+test('workspacePanelParamsSchema, formatWorkspaceTabTitle, and normalizeSlashBrowserUrl', () => {
   assert.deepEqual(workspacePanelParamsSchema.parse({}), {});
-  assert.deepEqual(
-    workspacePanelParamsSchema.parse({ tabId: 'TAB_1', url: 'https://example.com', title: 'Example' }),
-    { tabId: 'TAB_1', url: 'https://example.com', title: 'Example' },
-  );
-  assert.equal(workspacePanelIdentity({}), 'main');
-  assert.equal(workspacePanelIdentity(undefined), 'main');
-  assert.equal(workspacePanelIdentity({ tabId: 'TAB_1' }), 'tab:TAB_1');
-});
+  assert.deepEqual(workspacePanelParamsSchema.parse({ url: 'https://example.com' }), { url: 'https://example.com' });
 
-test('formatWorkspaceTabTitle syncs active tab title, pinned tabId title, and falls back to null when idle', () => {
   const runningSession = {
     status: 'running' as const,
     title: 'Active Title',
@@ -38,26 +35,28 @@ test('formatWorkspaceTabTitle syncs active tab title, pinned tabId title, and fa
     ],
   };
 
-  assert.equal(formatWorkspaceTabTitle(runningSession, {}), 'Active Title');
-  assert.equal(formatWorkspaceTabTitle(runningSession, { tabId: 't2' }), 'feishu.cn');
-  assert.equal(formatWorkspaceTabTitle(runningSession, { tabId: 'missing', title: 'Saved Title' }), 'Saved Title');
-  assert.equal(formatWorkspaceTabTitle({ ...runningSession, status: 'idle' }, {}), null);
+  assert.equal(formatWorkspaceTabTitle(runningSession), 'Active Title');
+  assert.equal(formatWorkspaceTabTitle({ ...runningSession, activeTabId: 't2', title: '' }), 'feishu.cn');
+  assert.equal(formatWorkspaceTabTitle({ ...runningSession, status: 'idle' }), null);
   assert.equal(compactTabTitle('A very long page title that exceeds twenty eight characters easily', 12), 'A very long…');
-});
 
-test('normalizeSlashBrowserUrl normalizes full URLs, bare domains, and localhost', () => {
   assert.equal(normalizeSlashBrowserUrl(''), null);
   assert.equal(normalizeSlashBrowserUrl('https://paseo.sh/docs'), 'https://paseo.sh/docs');
-  assert.equal(normalizeSlashBrowserUrl('http://127.0.0.1:3000/app'), 'http://127.0.0.1:3000/app');
   assert.equal(normalizeSlashBrowserUrl('example.com/path'), 'https://example.com/path');
   assert.equal(normalizeSlashBrowserUrl('localhost:8080'), 'https://localhost:8080');
   assert.equal(normalizeSlashBrowserUrl('not a url with spaces'), null);
+
+  assert.equal(isBrowserPanelId('server-browser'), true);
+  assert.equal(isBrowserPanelId('server-browser/server-browser'), true);
+  assert.equal(isBrowserPanelId('paseo/agent'), false);
 });
 
-test('openWorkspaceBrowserPanel routes to workspaceLayout explorer/focused and falls back cleanly', () => {
+test('openWorkspaceBrowserPanel routes explorer/focused/background via workspaceLayout', () => {
   const calls: Array<{ workspaceId: string; target: unknown; options: unknown }> = [];
   const client = {
     workspaceLayout: (workspaceId: string) => ({
+      get: () => ({ tabs: [] }),
+      subscribe: () => () => {},
       open(target: unknown, options: unknown) {
         calls.push({ workspaceId, target, options });
         return { tabId: 'layout-1', paneId: 'pane-1' };
@@ -65,116 +64,176 @@ test('openWorkspaceBrowserPanel routes to workspaceLayout explorer/focused and f
     }),
   } as unknown as ClientWithWorkspaceTabs;
 
-  openWorkspaceBrowserPanel(client, 'ws-1', { location: 'explorer' });
-  openWorkspaceBrowserPanel(client, 'ws-1', { location: 'workspace', intent: 'new', params: { tabId: 'chrome-2' } });
+  openWorkspaceBrowserPanel(client, 'ws-1', { location: 'workspace', intent: 'background' });
+  openWorkspaceBrowserPanel(client, 'ws-1', { location: 'explorer', intent: 'reveal' });
+  openWorkspaceBrowserPanel(client, 'ws-1', { location: 'workspace', params: { url: 'https://paseo.sh' } });
 
   assert.deepEqual(calls, [
+    { workspaceId: 'ws-1', target: { panelId: 'server-browser' }, options: { placement: { type: 'focused' }, intent: 'background' } },
     { workspaceId: 'ws-1', target: { panelId: 'server-browser' }, options: { placement: { type: 'explorer' }, intent: 'reveal' } },
-    { workspaceId: 'ws-1', target: { panelId: 'server-browser', params: { tabId: 'chrome-2' } }, options: { placement: { type: 'focused' }, intent: 'new' } },
+    { workspaceId: 'ws-1', target: { panelId: 'server-browser', params: { url: 'https://paseo.sh' } }, options: { placement: { type: 'focused' }, intent: 'reveal' } },
   ]);
 });
 
-test('openNewWorkspaceBrowserTab starts idle browser, creates Chrome tab, and opens independent Paseo tab', async () => {
-  const rpcLog: Array<{ name: string; input: unknown }> = [];
-  const layoutCalls: Array<{ target: unknown; options: unknown }> = [];
-  const client = {
-    rpc: async (contract: { name: string }, input: unknown) => {
-      rpcLog.push({ name: contract.name, input });
-      if (contract.name === 'browser.state') {
-        return { workspaceId: 'ws-1', status: 'idle', title: '', url: '', mode: 'agent', width: 1280, height: 800, tabs: [], agentId: null, error: null, agentBusy: false };
-      }
-      if (contract.name === 'browser.start') {
-        return { workspaceId: 'ws-1', status: 'running', title: 'Demo', url: 'about:blank', mode: 'agent', width: 1280, height: 800, tabs: [{ id: 't1', title: 'Demo', url: 'about:blank', active: true, pinned: false }], activeTabId: 't1', agentId: null, error: null, agentBusy: false };
-      }
-      if (contract.name === 'browser.action') {
-        return {
-          workspaceId: 'ws-1', status: 'running', title: 'Example', url: 'https://example.com', mode: 'agent', width: 1280, height: 800,
-          tabs: [
-            { id: 't1', title: 'Demo', url: 'about:blank', active: false, pinned: false },
-            { id: 't2', title: 'Example', url: 'https://example.com', active: true, pinned: false },
-          ],
-          activeTabId: 't2', agentId: null, error: null, agentBusy: false,
-        };
-      }
-      throw new Error(`unexpected rpc ${contract.name}`);
-    },
-    workspaceLayout: () => ({
-      open(target: unknown, options: unknown) {
-        layoutCalls.push({ target, options });
-        return { tabId: 'paseo-tab-2', paneId: 'pane-main' };
-      },
-    }),
-  } as unknown as ClientWithWorkspaceTabs;
+test('contributeWorkspaceBrowserAutomation auto-opens in background, respects manual close, and supports one-click header button', async () => {
+  const buttons = new Map<string, { config: HeaderButtonConfig; removed: boolean }>();
+  const openCalls: Array<{ workspaceId: string; placement: unknown; intent: unknown }> = [];
+  const layoutTabs = new Map<string, WorkspaceLayoutTab[]>();
+  const layoutListeners = new Map<string, Set<() => void>>();
+  let onActivity: ((event: BrowserActivityEvent) => void) | undefined;
+  let activityUnsubscribed = false;
+  let workspaceReleased = false;
 
-  await openNewWorkspaceBrowserTab(client, 'ws-1', { url: 'https://example.com' });
-
-  assert.deepEqual(rpcLog.map((item) => item.name), ['browser.state', 'browser.start', 'browser.action']);
-  assert.deepEqual(layoutCalls, [{
-    target: { panelId: 'server-browser', params: { tabId: 't2', title: 'Example' } },
-    options: { placement: { type: 'focused' }, intent: 'new' },
-  }]);
-});
-
-test('contributeBrowserHeaderButtons registers workspace header menu buttons and cleans up on removal/dispose', async () => {
-  const registered = new Map<string, { config: HeaderButtonConfig; removed: boolean }>();
-  let snapshotHandler: ((payload: { entries: Array<{ id: string }> }) => void) | undefined;
-  let updateHandler: ((message: { type: string; payload: { kind: string; workspace?: { id: string }; id?: string } }) => void) | undefined;
-  let released = false;
-  const opened: Array<{ workspaceId: string; placement: unknown }> = [];
+  const notifyLayout = (workspaceId: string) => {
+    for (const listener of [...(layoutListeners.get(workspaceId) ?? [])]) listener();
+  };
 
   const client = {
     addHeaderButton: ({ workspaceId, button }: { id: string; workspaceId: string; button: HeaderButtonConfig }) => {
       const record = { config: button, removed: false };
-      registered.set(workspaceId, record);
+      buttons.set(workspaceId, record);
       return {
         update(patch: Partial<HeaderButtonConfig>) { record.config = { ...record.config, ...patch }; },
         remove() { record.removed = true; },
       };
     },
+    subscribe: (_contract: unknown, _input: unknown, handler: (event: BrowserActivityEvent) => void) => {
+      onActivity = handler;
+      const stop = () => { activityUnsubscribed = true; };
+      return Object.assign(stop, { ready: Promise.resolve() });
+    },
     workspaceLayout: (workspaceId: string) => ({
-      open(_target: unknown, options?: { placement?: unknown }) {
-        opened.push({ workspaceId, placement: options?.placement });
-        return { tabId: 'tab-x', paneId: 'pane-x' };
+      get: () => ({ tabs: layoutTabs.get(workspaceId) ?? [] }),
+      subscribe: (listener: () => void) => {
+        const set = layoutListeners.get(workspaceId) ?? new Set<() => void>();
+        set.add(listener);
+        layoutListeners.set(workspaceId, set);
+        return () => { set.delete(listener); };
+      },
+      open(_target: unknown, options?: { placement?: unknown; intent?: unknown }) {
+        openCalls.push({ workspaceId, placement: options?.placement, intent: options?.intent });
+        layoutTabs.set(workspaceId, [{ id: 'tab-browser', panelId: 'server-browser/server-browser' }]);
+        notifyLayout(workspaceId);
+        return { tabId: 'tab-browser', paneId: 'pane-main' };
       },
     }),
     paseo: {
       workspaces: {
         list: async () => ({
-          entries: [{ id: 'ws-a' }],
+          entries: [{ id: 'ws-1' }],
           subscription: {
-            subscribe(handlers: { snapshot?: typeof snapshotHandler; update?: typeof updateHandler }) {
-              snapshotHandler = handlers.snapshot;
-              updateHandler = handlers.update;
-              return () => {};
-            },
-            release() { released = true; },
+            subscribe: () => () => {},
+            release: () => { workspaceReleased = true; },
           },
         }),
       },
     },
   } as unknown as ClientWithWorkspaceTabs;
 
-  const dispose = contributeBrowserHeaderButtons(client);
+  const automation = contributeWorkspaceBrowserAutomation(client);
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  assert.equal(registered.has('ws-a'), true);
-  assert.equal(registered.get('ws-a')?.config.behavior.kind, 'menu');
-  const menu = registered.get('ws-a')?.config.behavior;
-  assert.equal(menu?.kind, 'menu');
-  if (menu?.kind === 'menu') {
-    assert.deepEqual(menu.items.map((item) => item.id), ['open-explorer', 'open-workspace', 'new-browser-tab']);
-    menu.items[0].behavior.onPress();
+  // Header button is a single direct click (not a dropdown menu).
+  assert.equal(buttons.get('ws-1')?.config.behavior.kind, 'action');
+
+  // 1. Agent activity on generation 1 auto-opens the workspace tab in background.
+  onActivity?.({ workspaceId: 'ws-1', generation: 1, autoOpenTab: 'background' });
+  assert.deepEqual(openCalls, [{ workspaceId: 'ws-1', placement: { type: 'focused' }, intent: 'background' }]);
+
+  // 2. Subsequent agent tool calls while tab is already open do NOT duplicate open().
+  onActivity?.({ workspaceId: 'ws-1', generation: 1, autoOpenTab: 'background' });
+  assert.equal(openCalls.length, 1);
+
+  // 3. User manually closes the browser tab -> suppressed for the rest of generation 1.
+  layoutTabs.set('ws-1', []);
+  notifyLayout('ws-1');
+  onActivity?.({ workspaceId: 'ws-1', generation: 1, autoOpenTab: 'background' });
+  assert.equal(openCalls.length, 1);
+
+  // 4. New browser generation (restart) auto-opens again, honoring Explorer mode when selected.
+  onActivity?.({ workspaceId: 'ws-1', generation: 2, autoOpenTab: 'explorer' });
+  assert.equal(openCalls.length, 2);
+  assert.deepEqual(openCalls[1], { workspaceId: 'ws-1', placement: { type: 'explorer' }, intent: 'reveal' });
+
+  // 5. Closing again then clicking header button manually clears dismissal and reveals the tab.
+  layoutTabs.set('ws-1', []);
+  notifyLayout('ws-1');
+  buttons.get('ws-1')?.config.behavior.onPress();
+  assert.equal(openCalls.length, 3);
+  assert.deepEqual(openCalls[2], { workspaceId: 'ws-1', placement: { type: 'focused' }, intent: 'reveal' });
+
+  // 6. autoOpenTab: 'off' does nothing even on a fresh workspace.
+  onActivity?.({ workspaceId: 'ws-2', generation: 1, autoOpenTab: 'off' });
+  assert.equal(openCalls.length, 3);
+
+  automation.dispose();
+  assert.equal(activityUnsubscribed, true);
+  assert.equal(workspaceReleased, true);
+  assert.equal(buttons.get('ws-1')?.removed, true);
+});
+
+test('server browser.agent_activity subscription pushes events, respects autoOpenTab=off, and cleans up on abort', async () => {
+  let settingsValues = {
+    attachToWorkspaceAgents: true,
+    attachSubagents: false,
+    autoOpenTab: 'background' as 'background' | 'explorer' | 'off',
+    browserEngine: 'system-chrome' as const,
+    profileMode: 'isolated' as const,
+  };
+  let settingsListener: ((state: { status: 'ready'; values: typeof settingsValues }) => void) | undefined;
+  let subscriptionHandler: ((input: Record<string, never>, ctx: { push: (event: BrowserActivityEvent) => Promise<void>; signal: AbortSignal }) => void) | undefined;
+  const listeners = new Set<(event: { workspaceId: string; generation: number }) => void>();
+
+  const server = {
+    handle: (contract: { name: string }, handler: unknown) => {
+      if (contract.name === browserActivitySubscription.name) {
+        subscriptionHandler = handler as typeof subscriptionHandler;
+      }
+    },
+    on: () => () => {},
+    registerSettings: (def: { id: string }) => ({
+      read: async () => ({ status: 'ready', revision: 'r1', values: def.id === 'server-browser-runtime' ? settingsValues : { language: 'zh-CN' } }),
+      subscribe: (listener: (state: any) => void) => {
+        if (def.id === 'server-browser-runtime') settingsListener = listener;
+        return () => {};
+      },
+    }),
+    registerProvider: () => {},
+  } as unknown as PluginServerContext;
+
+  const manager = {
+    onAgentActivity: (listener: (event: { workspaceId: string; generation: number }) => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setRuntimeConfig: () => {},
+    close: async () => {},
+  } as unknown as BrowserManager;
+
+  const cleanup = contributeServer(server, { manager });
+  try {
+    assert.ok(subscriptionHandler, 'browser.agent_activity subscription should be registered');
+    const pushed: BrowserActivityEvent[] = [];
+    const controller = new AbortController();
+    subscriptionHandler({}, {
+      push: async (event) => { pushed.push(event); },
+      signal: controller.signal,
+    });
+    assert.equal(listeners.size, 1);
+
+    for (const listener of listeners) listener({ workspaceId: 'ws-1', generation: 3 });
+    assert.deepEqual(pushed, [{ workspaceId: 'ws-1', generation: 3, autoOpenTab: 'background' }]);
+
+    // Switching autoOpenTab to 'off' suppresses server pushes.
+    settingsValues = { ...settingsValues, autoOpenTab: 'off' };
+    settingsListener?.({ status: 'ready', values: settingsValues });
+    for (const listener of listeners) listener({ workspaceId: 'ws-1', generation: 4 });
+    assert.equal(pushed.length, 1);
+
+    // Aborting unsubscribes listener cleanly.
+    controller.abort();
+    assert.equal(listeners.size, 0);
+  } finally {
+    await cleanup();
   }
-  assert.deepEqual(opened, [{ workspaceId: 'ws-a', placement: { type: 'explorer' } }]);
-
-  updateHandler?.({ type: 'workspace_update', payload: { kind: 'upsert', workspace: { id: 'ws-b' } } });
-  assert.equal(registered.has('ws-b'), true);
-
-  snapshotHandler?.({ entries: [{ id: 'ws-b' }] });
-  assert.equal(registered.get('ws-a')?.removed, true);
-  assert.equal(registered.get('ws-b')?.removed, false);
-
-  dispose();
-  assert.equal(registered.get('ws-b')?.removed, true);
-  assert.equal(released, true);
 });

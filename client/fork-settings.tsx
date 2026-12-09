@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useRpc, useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from '@getpaseo/plugin/client/ui';
-import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type BrowserEngine, type ProfileMode, type RuntimeSettingsValues } from '../shared/fork-settings';
+import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type AutoOpenTabMode, type BrowserEngine, type ProfileMode, type RuntimeSettingsValues } from '../shared/fork-settings';
 import { t } from '../shared/text';
 import { useI18n, type ClientI18n } from './i18n-client';
 
@@ -84,6 +84,11 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
     }
   };
 
+  const autoOpenOptions: Array<{ value: AutoOpenTabMode; label: string }> = [
+    { value: 'background', label: t('runtimeSettings.autoOpenBackground') },
+    { value: 'explorer', label: t('runtimeSettings.autoOpenExplorer') },
+    { value: 'off', label: t('runtimeSettings.autoOpenOff') },
+  ];
   const engineOptions: Array<{ value: BrowserEngine; label: string }> = [
     { value: 'system-chrome', label: t('runtimeSettings.engineSystemChrome') },
     { value: 'full-chromium', label: t('runtimeSettings.engineFullChromium') },
@@ -118,6 +123,14 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
               value={values.attachSubagents}
               disabled={settings.status !== 'ready' || !values.attachToWorkspaceAgents}
               onValueChange={(attachSubagents) => { void update({ attachSubagents }); }}
+            />
+            <SettingsSelect
+              label={t('runtimeSettings.autoOpenTab')}
+              hint={t('runtimeSettings.autoOpenTabHint')}
+              value={values.autoOpenTab}
+              options={autoOpenOptions}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(autoOpenTab) => { void update({ autoOpenTab }); }}
             />
           </SettingsCard>
         </SettingsSection>

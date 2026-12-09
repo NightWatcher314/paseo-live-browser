@@ -8,9 +8,13 @@ export type BrowserEngine = z.infer<typeof browserEngineSchema>;
 export const profileModeSchema = z.enum(['isolated', 'shared']);
 export type ProfileMode = z.infer<typeof profileModeSchema>;
 
+export const autoOpenTabSchema = z.enum(['background', 'explorer', 'off']);
+export type AutoOpenTabMode = z.infer<typeof autoOpenTabSchema>;
+
 export const runtimeSettingsSchema = z.object({
   attachToWorkspaceAgents: z.boolean().default(true),
   attachSubagents: z.boolean().default(false),
+  autoOpenTab: autoOpenTabSchema.default('background'),
   browserEngine: browserEngineSchema.default('system-chrome'),
   profileMode: profileModeSchema.default('isolated'),
 });
@@ -19,6 +23,7 @@ export type RuntimeSettingsValues = z.infer<typeof runtimeSettingsSchema>;
 export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
   attachToWorkspaceAgents: true,
   attachSubagents: false,
+  autoOpenTab: 'background',
   browserEngine: 'system-chrome',
   profileMode: 'isolated',
 };

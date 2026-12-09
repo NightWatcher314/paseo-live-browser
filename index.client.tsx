@@ -7,13 +7,12 @@ import { UI_CHUNK } from './shared/generated/ui-chunk-manifest';
 import { createClientI18n, useI18n } from './client/i18n-client';
 import { RuntimeSettingsScreen } from './client/fork-settings';
 import {
-  contributeBrowserHeaderButtons,
-  openNewWorkspaceBrowserTab,
+  contributeWorkspaceBrowserAutomation,
   openWorkspaceBrowserPanel,
   type ClientWithWorkspaceTabs,
 } from './client/workspace-tabs-model';
 import { WorkspaceBrowserTabHost, type WorkspacePanelPropsV2 } from './client/workspace-tabs';
-import { normalizeSlashBrowserUrl, workspacePanelIdentity, workspacePanelParamsSchema } from './shared/workspace-tabs';
+import { normalizeSlashBrowserUrl, workspacePanelParamsSchema } from './shared/workspace-tabs';
 import { boot as bootEn } from './shared/locales/en.json';
 import { boot as bootZh } from './shared/locales/zh-CN.json';
 import { t } from './shared/text';
@@ -53,10 +52,10 @@ export default function contribute(client: PluginClientContext) {
     locations: ['workspace', 'explorer'],
     minWidth: 420,
     params: workspacePanelParamsSchema,
-    identity: workspacePanelIdentity,
     Component: WorkspacePanel,
   }));
-  cleanups.push(contributeBrowserHeaderButtons(extendedClient));
+  const automation = contributeWorkspaceBrowserAutomation(extendedClient);
+  cleanups.push(() => automation.dispose());
   cleanups.push(client.addSettingsScreen({ id: 'runtime', title: t('boot.runtimeSettingsTitle'), icon: 'SlidersHorizontal', Component: (props) => <RuntimeSettingsScreen {...props} i18n={i18n} /> }));
   cleanups.push(client.addSettingsScreen({ id: 'language', title: t('boot.settingsTitle'), icon: 'Languages', Component: lazy('language') }));
   cleanups.push(i18n.localized(() => [client.addCommandCenterItem({
@@ -68,34 +67,25 @@ export default function contribute(client: PluginClientContext) {
     keywords: t('boot.workspaceKeywords').split('|'),
     onSelect(context) {
       const workspaceId = (context as { workspaceId?: string }).workspaceId;
-      if (workspaceId) openWorkspaceBrowserPanel(extendedClient, workspaceId, { location: 'workspace', fallbackOpenPanel: context.openPanel });
-      else context.openPanel('server-browser');
-    },
-  }), client.addCommandCenterItem({
-    id: 'open-explorer-browser', title: t('boot.openExplorerBrowser'), icon: 'PanelRightOpen', context: 'workspace',
-    keywords: t('boot.workspaceKeywords').split('|'),
-    onSelect(context) {
-      const workspaceId = (context as { workspaceId?: string }).workspaceId;
-      if (workspaceId) openWorkspaceBrowserPanel(extendedClient, workspaceId, { location: 'explorer', fallbackOpenPanel: context.openPanel });
-      else context.openPanel('server-browser');
-    },
-  }), client.addCommandCenterItem({
-    id: 'new-workspace-browser-tab', title: t('boot.newBrowserTab'), icon: 'Plus', context: 'workspace',
-    keywords: t('boot.workspaceKeywords').split('|'),
-    onSelect(context) {
-      const workspaceId = (context as { workspaceId?: string }).workspaceId;
-      if (workspaceId) void openNewWorkspaceBrowserTab(extendedClient, workspaceId, { fallbackOpenPanel: context.openPanel });
-      else context.openPanel('server-browser');
+      if (workspaceId) {
+        automation.clearDismissal(workspaceId);
+        openWorkspaceBrowserPanel(extendedClient, workspaceId, { location: 'workspace', fallbackOpenPanel: context.openPanel });
+      } else {
+        context.openPanel('server-browser');
+      }
     },
   }), client.addSlashCommand({
     name: 'server-browser', description: t('boot.slashDescription'), argumentHint: t('boot.slashHint'), context: 'workspace',
     onSubmit(context) {
       const { workspaceId, args, openPanel } = context as { workspaceId?: string; args?: string; openPanel: (id: string) => void };
       const targetUrl = normalizeSlashBrowserUrl(args);
-      if (workspaceId && targetUrl) {
-        void openNewWorkspaceBrowserTab(extendedClient, workspaceId, { url: targetUrl, fallbackOpenPanel: openPanel });
-      } else if (workspaceId) {
-        openWorkspaceBrowserPanel(extendedClient, workspaceId, { location: 'workspace', fallbackOpenPanel: openPanel });
+      if (workspaceId) {
+        automation.clearDismissal(workspaceId);
+        openWorkspaceBrowserPanel(extendedClient, workspaceId, {
+          location: 'workspace',
+          ...(targetUrl ? { params: { url: targetUrl } } : {}),
+          fallbackOpenPanel: openPanel,
+        });
       } else {
         openPanel('server-browser');
       }

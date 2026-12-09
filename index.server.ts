@@ -4,6 +4,7 @@ import { registerClientChunks } from "./server/ui-chunk";
 import type { PluginServerContext, PluginHandlerContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
 import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
+import { browserActivitySubscription } from './shared/workspace-tabs';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
 import { BrowserAgentDirectory, BrowserAgentService, WorkspaceDirectory, browserOptions, workspaceServices, type PaseoWorkspace } from './server/service';
 import { BrowserOverviewService } from './server/overview';
@@ -116,6 +117,14 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  handle(storageStateStatusRpc,async()=>manager.sharedStateStatus());
  handle(saveSharedStateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return manager.saveSharedState(workspaceId);});
  handle(applySharedStateRpc,async({workspaceId,sourcePath},{paseo})=>{await validate(paseo,workspaceId);return manager.applySharedState(workspaceId,sourcePath);});
+ (server.handle as unknown as (contract:typeof browserActivitySubscription,handler:(input:Record<string,never>,ctx:{push:(event:{workspaceId:string;generation:number;autoOpenTab:RuntimeSettingsValues['autoOpenTab']})=>Promise<void>;signal:AbortSignal})=>void)=>void)(browserActivitySubscription,(_input,{push,signal})=>{
+  if(typeof manager.onAgentActivity!=='function')return;
+  const unsub=manager.onAgentActivity(({workspaceId,generation})=>{
+   if(signal.aborted||runtimeConfig.autoOpenTab==='off')return;
+   void push({workspaceId,generation,autoOpenTab:runtimeConfig.autoOpenTab}).catch(()=>{});
+  });
+  signal.addEventListener('abort',unsub,{once:true});
+ });
  // Orphan cleanup deliberately bypasses require(): an archived workspace has no normal panel entry.
  handle(orphanRpc,async(_input,{paseo})=>({items:await manager.listOrphans((await directory.list(paseo)).map(item=>item.id))}));
  // Stopping or deleting a leftover retires that workspace in the manager; the directory records it too, so that if the

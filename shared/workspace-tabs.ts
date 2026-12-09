@@ -1,24 +1,29 @@
 import { z } from 'zod';
-import type { BrowserSession } from './browser';
+import { workspaceIdSchema, type BrowserSession } from './browser';
+import { autoOpenTabSchema } from './fork-settings';
 
-/** Parameters accepted by the workspace browser panel (`addWorkspacePanel`). */
+/** Optional URL retargeting parameter accepted by the workspace browser panel (e.g. `/server-browser https://...`). */
 export const workspacePanelParamsSchema = z.object({
-  tabId: z.string().min(1).max(100).optional(),
   url: z.string().min(1).max(4096).optional(),
-  title: z.string().min(1).max(120).optional(),
 });
 
 export type WorkspacePanelParams = z.infer<typeof workspacePanelParamsSchema>;
 
 /**
- * Coalescing identity for Paseo workspace browser tabs:
- * - Default open (`{}`) reuses the workspace's primary `"main"` tab.
- * - Opening with an explicit `tabId` creates/reuses an independent Paseo workspace tab bound to that Chrome tab.
+ * Subscription contract pushed from daemon to client whenever an Agent starts or operates a workspace browser,
+ * matching Paseo's `defineSubscription` contract shape across Paseo 0.13–0.20+.
  */
-export function workspacePanelIdentity(params?: WorkspacePanelParams | null): string {
-  const tabId = params?.tabId?.trim();
-  return tabId ? `tab:${tabId}` : 'main';
-}
+export const browserActivitySubscription = {
+  name: 'browser.agent_activity',
+  input: z.object({}),
+  event: z.object({
+    workspaceId: workspaceIdSchema,
+    generation: z.number().int().nonnegative(),
+    autoOpenTab: autoOpenTabSchema,
+  }),
+} as const;
+
+export type BrowserActivityEvent = z.infer<typeof browserActivitySubscription.event>;
 
 /** Trim and cap a page title so Paseo's workspace tab bar stays compact. */
 export function compactTabTitle(raw: string | null | undefined, maxLength = 28): string | null {
@@ -40,21 +45,12 @@ function hostFromUrl(url: string | null | undefined): string | null {
 }
 
 /**
- * Compute the dynamic Paseo workspace tab label from the current shared browser session.
- * Returns `null` when idle with no pinned tab title so Paseo keeps the static localized panel title.
+ * Compute the live Paseo workspace tab label from the workspace's shared browser session.
+ * Returns `null` when idle so Paseo falls back to the static localized panel title.
  */
 export function formatWorkspaceTabTitle(
   session: Pick<BrowserSession, 'status' | 'title' | 'url' | 'activeTabId' | 'tabs'> | null | undefined,
-  params?: WorkspacePanelParams | null,
 ): string | null {
-  const pinnedId = params?.tabId?.trim();
-  if (pinnedId) {
-    const matched = session?.tabs?.find((item) => item.id === pinnedId);
-    if (matched) {
-      return compactTabTitle(matched.title) ?? compactTabTitle(hostFromUrl(matched.url)) ?? compactTabTitle(params?.title);
-    }
-    return compactTabTitle(params?.title);
-  }
   if (!session || session.status !== 'running') return null;
   const active = (session.activeTabId ? session.tabs.find((item) => item.id === session.activeTabId) : null)
     ?? session.tabs.find((item) => item.active);
