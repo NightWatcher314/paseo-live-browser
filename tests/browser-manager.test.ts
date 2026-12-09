@@ -124,7 +124,7 @@ test('real shared browser: frames, MCP writes, manual takeover, tab selection an
 
 test('MCP form login retains HttpOnly authentication after browser restart and isolates another workspace', {timeout:120000}, async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'paseo-browser-login-test-'));
-  const manager=new BrowserManager({dataRoot});
+  const manager=new BrowserManager({dataRoot,profileMode:'isolated'});
   const sessionToken=randomBytes(24).toString('hex');
   let logins=0,protectedReads=0,unauthenticatedReads=0;
   const server=createServer(async(request,response)=>{
@@ -232,7 +232,7 @@ test('real Playwright MCP: the allowlisted tools exist, uploads come only from t
     client=await mcp(manager.bridgePath,manager.metadataPath('upload-test'));
     assert.deepEqual(new Set(await client.tools()),new Set(['browser_snapshot','browser_find','browser_wait_for','browser_take_screenshot','browser_console_messages','browser_network_requests','browser_network_request',
       'browser_navigate','browser_navigate_back','browser_click','browser_type','browser_fill_form','browser_press_key','browser_select_option','browser_hover','browser_drag','browser_drop','browser_file_upload','browser_handle_dialog','browser_evaluate','browser_resize','browser_emulate_media','browser_tabs',
-      'browser_read_page','browser_diagnostics']),'every allowlisted tool exists in this Playwright MCP and nothing else is offered');
+      'browser_read_page','browser_diagnostics','browser_profile','browser_batch']),'every allowlisted tool exists in this Playwright MCP and nothing else is offered');
     const chooser=await client.call('browser_click',{target:'#file',element:'file input'});assert(!chooser.isError,text(chooser));
     const refused=await client.call('browser_file_upload',{paths:[path.join(dataRoot,'outside.txt')]});
     assert.equal(refused.isError,true);assert.match(text(refused),/只能上传当前工作区目录里的文件/);

@@ -34,7 +34,7 @@ export const runtimeSettingsSchema = z.object({
   autoOpenTab: autoOpenTabSchema.default('background'),
   browserEngine: browserEngineSchema.default('system-chrome'),
   homeUrl: z.string().max(2048).default(DEFAULT_HOME_URL),
-  profileMode: profileModeSchema.default('isolated'),
+  profileMode: profileModeSchema.default('shared'),
 });
 export type RuntimeSettingsValues = z.infer<typeof runtimeSettingsSchema>;
 
@@ -44,7 +44,7 @@ export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
   autoOpenTab: 'background',
   browserEngine: 'system-chrome',
   homeUrl: DEFAULT_HOME_URL,
-  profileMode: 'isolated',
+  profileMode: 'shared',
 };
 
 export const runtimeSettings = defineSettings({

@@ -268,3 +268,76 @@ test('custom homepage / new-tab URL normalization and live loading with demo fal
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('host-level shared default profile auto-syncs across workspaces and supports browser_profile switching', async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'sb-host-profiles-'));
+  const site = createServer((req, res) => {
+    if (req.url === '/login') {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': 'session_user=zhengzifu; Path=/',
+      });
+      res.end('<!doctype html><title>Logged In</title><script>localStorage.setItem("token","abc123")</script>');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>Check</title><pre id="cookie">${req.headers.cookie || ''}</pre><script>document.title=localStorage.getItem("token")||"none"</script>`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const addr = site.address();
+  assert(addr && typeof addr !== 'string');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  try {
+    // 1. Workspace A starts with default host-shared profile, logs in during manual mode, then hands back to agent.
+    await manager.start('ws-a');
+    await manager.action('ws-a', { kind: 'navigate', url: `${baseUrl}/login` });
+    await manager.action('ws-a', { kind: 'mode', mode: 'agent' });
+
+    const listedA = await manager.manageProfile('ws-a', { action: 'list' }, 'agent');
+    assert.equal(listedA.activeProfile, 'default');
+    const defaultInfo = (listedA.profiles as any[]).find((p) => p.name === 'default');
+    assert.ok(defaultInfo && defaultInfo.cookieCount >= 1, 'default profile should auto-save cookies');
+
+    // 2. Workspace B starts fresh and automatically inherits the default profile cookies + localStorage.
+    await manager.start('ws-b');
+    await manager.action('ws-b', { kind: 'navigate', url: `${baseUrl}/check` });
+    const readB = await manager.read('ws-b', { mode: 'visible', maxChars: 1000 });
+    assert.match(readB.content, /session_user=zhengzifu/);
+
+    // 3. Agent switches ws-b to a fresh named profile "clean" -> cookies cleared; switching back restores "default".
+    await manager.action('ws-b', { kind: 'mode', mode: 'agent' });
+    const swClean = await manager.manageProfile('ws-b', { action: 'switch', name: 'clean' }, 'agent');
+    assert.equal(swClean.activeProfile, 'clean');
+    assert.equal(swClean.previousProfile, 'default');
+    await manager.action('ws-b', { kind: 'mode', mode: 'manual' });
+    await manager.action('ws-b', { kind: 'navigate', url: `${baseUrl}/check` });
+    const readClean = await manager.read('ws-b', { mode: 'visible', maxChars: 1000 });
+    assert.doesNotMatch(readClean.content, /session_user=zhengzifu/);
+
+    await manager.action('ws-b', { kind: 'mode', mode: 'agent' });
+    const swBack = await manager.manageProfile('ws-b', { action: 'switch', name: 'default' }, 'agent');
+    assert.equal(swBack.activeProfile, 'default');
+    assert.ok((swBack.importedCookies as number) >= 1);
+    await manager.action('ws-b', { kind: 'mode', mode: 'manual' });
+    await manager.action('ws-b', { kind: 'navigate', url: `${baseUrl}/check` });
+    const readBack = await manager.read('ws-b', { mode: 'visible', maxChars: 1000 });
+    assert.match(readBack.content, /session_user=zhengzifu/);
+
+    // 4. Delete unused "clean" profile succeeds; built-in "default" cannot be deleted.
+    await manager.action('ws-b', { kind: 'mode', mode: 'agent' });
+    const delClean = await manager.manageProfile('ws-b', { action: 'delete', name: 'clean' }, 'agent');
+    assert.equal(delClean.deletedProfile, 'clean');
+    await assert.rejects(() => manager.manageProfile('ws-b', { action: 'delete', name: 'default' }, 'agent'));
+
+    // 5. .profiles directory is never misclassified as an orphan workspace.
+    const orphans = await manager.listOrphans(['ws-a', 'ws-b']);
+    assert.equal(orphans.some((o) => o.workspaceId.includes('profiles')), false);
+  } finally {
+    await manager.close();
+    site.closeAllConnections();
+    await new Promise<void>((resolve) => site.close(() => resolve()));
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

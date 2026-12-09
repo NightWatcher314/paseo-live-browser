@@ -53,9 +53,9 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
-type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null};
+type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string};
 type LiveSession={
  workspaceId:string;status:BrowserSession['status'];mode:BrowserSession['mode'];width:number;height:number;agentId:string|null;error:string|null;
  browser?:Browser;context?:BrowserContext;child?:ChildProcess;cdpEndpoint?:string;
@@ -74,7 +74,7 @@ type LiveSession={
   */
  inputEpoch:number;inputStream:{viewerId:string;seq:number}|null;inputSeqs:Map<string,number>;inputSeqFloor:number;browserVersion:string;label:string|null;
  activity:BrowserActivityLog;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];recoveryTimer?:ReturnType<typeof setTimeout>;
- persistTimer?:ReturnType<typeof setTimeout>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
+ persistTimer?:ReturnType<typeof setTimeout>;profileSyncTimer?:ReturnType<typeof setTimeout>;profileName?:string;profileOrigins:Map<string,Array<{name:string;value:string}>>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
 export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
@@ -107,8 +107,16 @@ const MANUAL_REFUSED_READS=new Set(['browser_snapshot','browser_find','browser_w
 const MANUAL_READ=()=>t('serverError.manualRead');
 const sandboxFailure=(log:string)=>/No usable sandbox/i.test(log)?t('runtime.sandboxUnavailable'):/Running as root/i.test(log)?t('runtime.sandboxRoot'):t('runtime.sandboxStartFailed');
 
+const DEFAULT_PROFILE_NAME='default',ISOLATED_PROFILE_NAME='isolated';
+const PROFILE_NAME_RE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function normalizeProfileName(raw:unknown):string{
+ const name=typeof raw==='string'?raw.trim():'';
+ if(!PROFILE_NAME_RE.test(name))throw new Error('Invalid profile name: use 1-64 letters, digits, ".", "_" or "-".');
+ return name;
+}
+
 export class BrowserManager{
- readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly gatePath:string;readonly sharedStatePath:string;
+ readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly gatePath:string;readonly sharedStatePath:string;readonly profilesDir:string;
  private stopText:()=>void;
  private sessions=new Map<string,LiveSession>();private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;private bootstrapToken:Buffer=randomBytes(32);
  private retired=new Set<string>();private retiring=new Map<string,Promise<void>>();
@@ -139,10 +147,10 @@ export class BrowserManager{
   this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});void this.refreshDemoText(session);}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
   this.dataRoot=options.dataRoot??(process.env.PASEO_SERVER_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
-  this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');
+  this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');this.profilesDir=path.join(this.dataRoot,'.profiles');
   this.executableOverride=options.executablePath??process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
   this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
-  this.profileMode=options.profileMode??'isolated';
+  this.profileMode=options.profileMode??'shared';
   this.homeUrl=options.homeUrl??'';
   this.budgets={...BUDGETS,...options.budgets};this.now=options.now??Date.now;this.powershell=options.powershell??powershell;
  }
@@ -192,7 +200,7 @@ export class BrowserManager{
  private artifactDir(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'artifacts');}
  private session(workspaceId:string,allowRetired=false):LiveSession{
   safeId(workspaceId);if(this.retired.has(workspaceId)&&!allowRetired)throw new Error(t('serverError.workspaceArchived'));let session=this.sessions.get(workspaceId);
-  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
+  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
  }
  private activityPage(session:LiveSession,tabId:string|null):ActivityPage{
   const page=tabId?session.pages.get(tabId):undefined,info=tabId?session.pageState.get(tabId):undefined;
@@ -228,6 +236,7 @@ export class BrowserManager{
    session.lastRecoveredAt=typeof saved.lastRecoveredAt==='number'?saved.lastRecoveredAt:null;session.lastFailure=typeof saved.lastFailure==='string'?safeFailure(saved.lastFailure):null;
    session.recoveryAttempts=Array.isArray(saved.recoveryAttempts)?saved.recoveryAttempts.filter(value=>typeof value==='number'&&Date.now()-value<300_000):[];
    session.label=typeof saved.label==='string'?saved.label.slice(0,160):null;
+   if(typeof saved.profileName==='string'&&PROFILE_NAME_RE.test(saved.profileName))session.profileName=saved.profileName;
   }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')session.error=t('serverError.savedStateUnreadable');}
   // A small regular file with a well-formed Agent id; anything else is ignored.
   try{const saved=await readPrivateJson(path.join(path.dirname(this.metadataPath(session.workspaceId)),'agent.json'),4096) as {agentId?:unknown};if(typeof saved?.agentId==='string'&&AGENT_ID.test(saved.agentId))session.agentId=saved.agentId;}catch{}
@@ -240,7 +249,7 @@ export class BrowserManager{
   if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}
   if(!session.stopping)this.rememberTabs(session);
   session.label=this.workspaceLabels.get(session.workspaceId)??session.label;
-  const saved:SavedState={version:2,desiredRunning:session.desiredRunning,mode:session.mode,width:session.deviceWidth,height:session.deviceHeight,devicePreset:session.devicePreset,tabs:session.savedTabs,settings:session.settings,recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,recoveryAttempts:session.recoveryAttempts,label:session.label};
+  const saved:SavedState={version:2,desiredRunning:session.desiredRunning,mode:session.mode,width:session.deviceWidth,height:session.deviceHeight,devicePreset:session.devicePreset,tabs:session.savedTabs,settings:session.settings,recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,recoveryAttempts:session.recoveryAttempts,label:session.label,...(session.profileName?{profileName:session.profileName}:{})};
   const content=JSON.stringify(saved)+'\n';const operation=session.persistTail.then(()=>this.atomicPrivate(this.statePath(session.workspaceId),content));session.persistTail=operation.catch(()=>{});await operation;
  }
  private schedulePersist(session:LiveSession):void{
@@ -367,6 +376,14 @@ export class BrowserManager{
    this.purgeLeases(session);const route=request.url;
    if(route==='/read'){this.notifyAgentActivity(session);reply(200,await this.read(session.workspaceId,readPageInputSchema.parse({...input,workspaceId:session.workspaceId}),'agent'));return;}
    if(route==='/diagnostics'){this.notifyAgentActivity(session);reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
+   if(route==='/profile'){
+    const profileAction=typeof input.action==='string'?input.action:'list';
+    const isWrite=profileAction==='switch'||profileAction==='clear'||profileAction==='delete';
+    if(isWrite&&session.mode!=='agent')throw new Error(t('serverError.manualWrite'));
+    this.notifyAgentActivity(session);
+    reply(200,await this.manageProfile(session.workspaceId,{action:profileAction,name:input.profileName},'agent'));
+    return;
+   }
    if(route==='/dialog'){
     if(session.mode!=='agent')throw new Error(t('serverError.manualDialog'));
     if(typeof input.accept!=='boolean'||(input.promptText!==undefined&&(typeof input.promptText!=='string'||input.promptText.length>10000)))throw new Error(t('serverError.invalidDialog'));
@@ -514,7 +531,7 @@ export class BrowserManager{
    page.on('close',()=>{if(generation!==session.generation)return;for(const remote of session.pageState.get(id)?.remote.values()??[])void remote.cdp.detach().catch(()=>{});session.pages.delete(id);session.pageState.delete(id);session.pageCdp.delete(id);void cdp.detach().catch(()=>{});this.clearPageDialogs(session,id);if(session.activeId===id)session.activeId=[...session.pages.keys()].at(-1)??null;session.epoch++;session.health=null;this.endInputStream(session);if(!session.stopping)this.schedulePersist(session);});
    trackedId=id;for(const dialog of earlyDialogs)this.recordDialog(session,id,dialog);earlyDialogs.length=0;
    // A frame in another renderer process (site isolation) is not part of this tab's CDP target; it is watched on its own.
-   page.on('framenavigated',frame=>{if(generation!==session.generation)return;if(frame!==page.mainFrame()){this.watchRemoteFrame(session,id,frame,generation);return;}const state=session.pageState.get(id);if(state){state.documentKey=undefined;state.url=page.url();state.demo=state.url==='about:blank';if(state.demo){state.httpStatus=null;state.requestFailure=null;}}session.health=null;this.invalidateView(session);this.schedulePersist(session);});
+   page.on('framenavigated',frame=>{if(generation!==session.generation)return;if(frame!==page.mainFrame()){this.watchRemoteFrame(session,id,frame,generation);return;}const state=session.pageState.get(id);if(state){state.documentKey=undefined;state.url=page.url();state.demo=state.url==='about:blank';if(state.demo){state.httpStatus=null;state.requestFailure=null;}}session.health=null;this.invalidateView(session);this.schedulePersist(session);this.scheduleProfileSync(session);});
    page.on('framedetached',frame=>{const state=session.pageState.get(id),remote=state?.remote.get(frame);if(!state||!remote)return;state.remote.delete(frame);void remote.cdp.detach().catch(()=>{});});
    page.on('response',response=>{try{if(generation!==session.generation||response.frame()!==page.mainFrame()||!response.request().isNavigationRequest())return;const state=session.pageState.get(id);if(state){state.httpStatus=response.status();state.requestFailure=null;}session.health=null;}catch{}});
    page.on('requestfailed',request=>{try{if(generation!==session.generation||request.frame()!==page.mainFrame()||!request.isNavigationRequest())return;const failure=request.failure()?.errorText;if(failure&&!/ERR_ABORTED/.test(failure)){const state=session.pageState.get(id);if(state)state.requestFailure=safeFailure(failure);session.health=null;}}catch{}});
@@ -739,25 +756,122 @@ export class BrowserManager{
   const origins=Array.isArray(data.origins)?data.origins.filter(item=>item&&typeof item==='object'&&typeof item.origin==='string'&&Array.isArray(item.localStorage)):[];
   return {cookies,origins};
  }
+ private effectiveProfileName(session:LiveSession):string{
+  if(session.profileName&&PROFILE_NAME_RE.test(session.profileName))return session.profileName;
+  return this.profileMode==='shared'?DEFAULT_PROFILE_NAME:ISOLATED_PROFILE_NAME;
+ }
+ private profileStatePath(name:string):string{
+  return path.join(this.profilesDir,`${normalizeProfileName(name)}.json`);
+ }
+ private mergeStorageStates(existing:BrowserStorageState,incoming:BrowserStorageState):BrowserStorageState{
+  const cookieMap=new Map<string,BrowserCookie>();
+  for(const c of existing.cookies)cookieMap.set(`${c.domain}\0${c.path}\0${c.name}`,c);
+  for(const c of incoming.cookies)cookieMap.set(`${c.domain}\0${c.path}\0${c.name}`,c);
+  const originMap=new Map<string,Map<string,string>>();
+  for(const item of existing.origins??[]){
+   if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage))continue;
+   const entries=new Map<string,string>();
+   for(const kv of item.localStorage)if(kv&&typeof kv.name==='string'&&typeof kv.value==='string')entries.set(kv.name,kv.value);
+   if(entries.size)originMap.set(item.origin,entries);
+  }
+  for(const item of incoming.origins??[]){
+   if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage))continue;
+   const entries=originMap.get(item.origin)??new Map<string,string>();
+   for(const kv of item.localStorage)if(kv&&typeof kv.name==='string'&&typeof kv.value==='string')entries.set(kv.name,kv.value);
+   if(entries.size)originMap.set(item.origin,entries);
+  }
+  const origins=[...originMap.entries()].map(([origin,entries])=>({origin,localStorage:[...entries.entries()].map(([name,value])=>({name,value}))}));
+  return {cookies:[...cookieMap.values()],origins};
+ }
+ private async readProfileState(name:string):Promise<BrowserStorageState|null>{
+  const file=this.profileStatePath(name);
+  if(await access(file).then(()=>true,()=>false))return this.readStorageStateFile(file);
+  if(name===DEFAULT_PROFILE_NAME&&await access(this.sharedStatePath).then(()=>true,()=>false)){
+   const legacy=await this.readStorageStateFile(this.sharedStatePath);
+   await this.writeProfileState(DEFAULT_PROFILE_NAME,legacy).catch(()=>{});
+   return legacy;
+  }
+  return null;
+ }
+ private async writeProfileState(name:string,state:BrowserStorageState):Promise<string>{
+  const safe=normalizeProfileName(name);
+  await ensurePrivateDirectory(this.profilesDir,t('runtime.profileDirectory'));
+  const file=this.profileStatePath(safe);
+  const serialized=JSON.stringify({cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]})+'\n';
+  await this.atomicPrivate(file,serialized);
+  if(safe===DEFAULT_PROFILE_NAME)await this.atomicPrivate(this.sharedStatePath,serialized).catch(()=>{});
+  return file;
+ }
+ private async applyOriginsToContext(session:LiveSession,context:BrowserContext,origins:BrowserStorageState['origins']):Promise<void>{
+  session.profileOrigins.clear();
+  for(const item of origins??[]){
+   if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage)||!item.localStorage.length)continue;
+   session.profileOrigins.set(item.origin,item.localStorage.filter(kv=>kv&&typeof kv.name==='string'&&typeof kv.value==='string'));
+  }
+  if(!session.profileOrigins.size)return;
+  const mapObj=Object.fromEntries(session.profileOrigins.entries());
+  if(typeof context.addInitScript==='function'){
+   const script=`(()=>{try{const entriesByOrigin=${JSON.stringify(mapObj)};const list=entriesByOrigin[location.origin];if(!Array.isArray(list))return;for(const item of list){if(localStorage.getItem(item.name)===null)localStorage.setItem(item.name,item.value);}}catch{}})()`;
+   await context.addInitScript(script).catch(()=>{});
+  }
+  for(const page of session.pages.values()){
+   if(page.isClosed())continue;
+   try{
+    const url=page.url();
+    const origin=url&&/^https?:/i.test(url)?new URL(url).origin:'';
+    const list=origin?session.profileOrigins.get(origin):undefined;
+    if(list&&list.length){
+     const evalScript=`(()=>{try{for(const it of ${JSON.stringify(list)})localStorage.setItem(it.name,it.value);}catch{}})()`;
+     await page.evaluate(evalScript).catch(()=>{});
+    }
+   }catch{}
+  }
+ }
+ private scheduleProfileSync(session:LiveSession):void{
+  if(this.disposed||session.stopping||session.status!=='running')return;
+  if(this.effectiveProfileName(session)===ISOLATED_PROFILE_NAME)return;
+  if(session.profileSyncTimer)clearTimeout(session.profileSyncTimer);
+  session.profileSyncTimer=setTimeout(()=>{session.profileSyncTimer=undefined;void this.syncProfileFromSession(session).catch(()=>{});},2000);
+  session.profileSyncTimer.unref?.();
+ }
+ async syncProfileFromSession(session:LiveSession):Promise<{profileName:string;cookieCount:number;originCount:number}|null>{
+  const profileName=this.effectiveProfileName(session);
+  if(profileName===ISOLATED_PROFILE_NAME)return null;
+  if(session.status!=='running'||!session.context||typeof session.context.storageState!=='function')return null;
+  const raw=await session.context.storageState();
+  const incoming:BrowserStorageState={cookies:this.sanitizeCookies(raw.cookies),origins:Array.isArray(raw.origins)?raw.origins:[]};
+  const existing=(await this.readProfileState(profileName).catch(()=>null))??{cookies:[],origins:[]};
+  const merged=this.mergeStorageStates(existing,incoming);
+  await this.writeProfileState(profileName,merged);
+  // Hot-sync newly acquired cookies to other running workspaces bound to the same profile.
+  if(incoming.cookies.length){
+   for(const other of this.sessions.values()){
+    if(other.workspaceId===session.workspaceId||other.status!=='running'||other.stopping||!other.context)continue;
+    if(this.effectiveProfileName(other)!==profileName)continue;
+    if(typeof other.context.addCookies==='function')await other.context.addCookies(incoming.cookies).catch(()=>{});
+   }
+  }
+  return {profileName,cookieCount:merged.cookies.length,originCount:merged.origins?.length??0};
+ }
  private async seedSharedStateIfNeeded(workspaceId:string,context:BrowserContext):Promise<void>{
   if(typeof context.addCookies!=='function')return;
+  const session=this.session(workspaceId);
   const workspaceDir=path.dirname(this.metadataPath(workspaceId));
   const pendingFile=path.join(workspaceDir,'pending-storage-state.json');
-  const seededMarker=path.join(workspaceDir,'.shared-state-seeded');
   const hasPending=await access(pendingFile).then(()=>true,()=>false);
   if(hasPending){
    const state=await this.readStorageStateFile(pendingFile);
    if(state.cookies.length)await context.addCookies(state.cookies);
+   await this.applyOriginsToContext(session,context,state.origins);
    await unlink(pendingFile).catch(()=>{});
-   await this.atomicPrivate(seededMarker,`${Date.now()}\n`).catch(()=>{});
    return;
   }
-  if(this.profileMode!=='shared')return;
-  if(await access(seededMarker).then(()=>true,()=>false))return;
-  if(!await access(this.sharedStatePath).then(()=>true,()=>false))return;
-  const state=await this.readStorageStateFile(this.sharedStatePath);
+  const profileName=this.effectiveProfileName(session);
+  if(profileName===ISOLATED_PROFILE_NAME)return;
+  const state=await this.readProfileState(profileName).catch(()=>null);
+  if(!state)return;
   if(state.cookies.length)await context.addCookies(state.cookies);
-  await this.atomicPrivate(seededMarker,`${Date.now()}\n`).catch(()=>{});
+  await this.applyOriginsToContext(session,context,state.origins);
  }
  async saveSharedState(workspaceId:string):Promise<{path:string;cookieCount:number;originCount:number}>{
   safeId(workspaceId);
@@ -765,41 +879,155 @@ export class BrowserManager{
   if(session.status!=='running'||!session.context||typeof session.context.storageState!=='function')throw new Error(t('serverError.startFirst'));
   const state=await session.context.storageState();
   const payload:BrowserStorageState={cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]};
-  await this.atomicPrivate(this.sharedStatePath,JSON.stringify(payload)+'\n');
-  return {path:this.sharedStatePath,cookieCount:payload.cookies.length,originCount:payload.origins?.length??0};
+  const targetProfile=this.effectiveProfileName(session)===ISOLATED_PROFILE_NAME?DEFAULT_PROFILE_NAME:this.effectiveProfileName(session);
+  const existing=(await this.readProfileState(targetProfile).catch(()=>null))??{cookies:[],origins:[]};
+  const merged=this.mergeStorageStates(existing,payload);
+  const savedPath=await this.writeProfileState(targetProfile,merged);
+  return {path:savedPath,cookieCount:merged.cookies.length,originCount:merged.origins?.length??0};
  }
  async applySharedState(workspaceId:string,sourcePath?:string):Promise<{importedCookies:number;importedOrigins:number}>{
   safeId(workspaceId);
-  let targetFile=this.sharedStatePath;
+  const session=this.session(workspaceId);
+  let state:BrowserStorageState|null=null;
   if(sourcePath&&sourcePath.trim()){
    const trimmed=sourcePath.trim();
    const expanded=trimmed.startsWith('~/')?path.join(homedir(),trimmed.slice(2)):trimmed;
    if(!path.isAbsolute(expanded))throw new Error(t('serverError.workspacePathRelative'));
-   targetFile=path.resolve(expanded);
+   state=await this.readStorageStateFile(path.resolve(expanded));
+  }else{
+   const targetProfile=this.effectiveProfileName(session)===ISOLATED_PROFILE_NAME?DEFAULT_PROFILE_NAME:this.effectiveProfileName(session);
+   state=await this.readProfileState(targetProfile);
+   if(!state)state=await this.readStorageStateFile(this.sharedStatePath);
   }
-  const state=await this.readStorageStateFile(targetFile);
-  const session=this.session(workspaceId);
   if(session.status==='running'&&session.context&&typeof session.context.addCookies==='function'){
    if(state.cookies.length)await session.context.addCookies(state.cookies);
+   await this.applyOriginsToContext(session,session.context,state.origins);
   }else{
    const pendingFile=path.join(path.dirname(this.metadataPath(workspaceId)),'pending-storage-state.json');
    await this.atomicPrivate(pendingFile,JSON.stringify(state)+'\n');
   }
   return {importedCookies:state.cookies.length,importedOrigins:state.origins?.length??0};
  }
+ async listProfiles(workspaceId?:string):Promise<{activeProfile:string|null;profileMode:ProfileMode;profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;activeInWorkspaces:string[]}>}>{
+  const names=new Set<string>([DEFAULT_PROFILE_NAME,ISOLATED_PROFILE_NAME]);
+  for(const entry of await readdir(this.profilesDir,{withFileTypes:true}).catch(()=>[])){
+   if(entry.isFile()&&entry.name.endsWith('.json')){
+    const base=entry.name.slice(0,-5);
+    if(PROFILE_NAME_RE.test(base))names.add(base);
+   }
+  }
+  for(const s of this.sessions.values())names.add(this.effectiveProfileName(s));
+  const profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;activeInWorkspaces:string[]}>=[];
+  for(const name of [...names].sort((a,b)=>a===DEFAULT_PROFILE_NAME?-1:b===DEFAULT_PROFILE_NAME?1:a===ISOLATED_PROFILE_NAME?1:b===ISOLATED_PROFILE_NAME?-1:a.localeCompare(b))){
+   let cookieCount=0,originCount=0,updatedAt:number|null=null;
+   if(name!==ISOLATED_PROFILE_NAME){
+    try{
+     const state=await this.readProfileState(name);
+     if(state){
+      cookieCount=state.cookies.length;originCount=state.origins?.length??0;
+      const p=this.profileStatePath(name);
+      const info=await stat(p).catch(()=>stat(this.sharedStatePath));
+      updatedAt=Math.round(info.mtimeMs);
+     }
+    }catch{}
+   }
+   const activeInWorkspaces=[...this.sessions.values()].filter(s=>s.status==='running'&&!s.stopping&&this.effectiveProfileName(s)===name).map(s=>s.workspaceId);
+   profiles.push({name,cookieCount,originCount,updatedAt,activeInWorkspaces});
+  }
+  const activeProfile=workspaceId?this.effectiveProfileName(this.session(workspaceId)):null;
+  return {activeProfile,profileMode:this.profileMode,profiles};
+ }
+ async manageProfile(workspaceId:string,input:{action:string;name?:string},source:BrowserActivity['source']='manual'):Promise<Record<string,unknown>>{
+  safeId(workspaceId);
+  const session=this.session(workspaceId);
+  await this.load(session);
+  const action=input.action||'list';
+  const activityId=session.activity.start(source,'browser_profile',this.activityPage(session,session.activeId));
+  try{
+   if(action==='list'||action==='current'){
+    const listed=await this.listProfiles(workspaceId);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return listed;
+   }
+   if(action==='switch'){
+    const targetName=normalizeProfileName(input.name);
+    const previousProfile=this.effectiveProfileName(session);
+    if(previousProfile!==ISOLATED_PROFILE_NAME&&previousProfile!==targetName&&session.status==='running'){
+     await this.syncProfileFromSession(session).catch(()=>{});
+    }
+    if(session.status==='running'&&session.context){
+     if(typeof session.context.clearCookies==='function')await session.context.clearCookies();
+     for(const page of session.pages.values()){
+      if(page.isClosed())continue;
+      await page.evaluate('(()=>{try{localStorage.clear();sessionStorage.clear();}catch{}})()').catch(()=>{});
+     }
+     session.profileOrigins.clear();
+    }
+    session.profileName=targetName;
+    let importedCookies=0,importedOrigins=0;
+    if(targetName!==ISOLATED_PROFILE_NAME){
+     const targetState=await this.readProfileState(targetName);
+     if(targetState){
+      if(session.status==='running'&&session.context){
+       if(targetState.cookies.length&&typeof session.context.addCookies==='function')await session.context.addCookies(targetState.cookies);
+       await this.applyOriginsToContext(session,session.context,targetState.origins);
+      }
+      importedCookies=targetState.cookies.length;
+      importedOrigins=targetState.origins?.length??0;
+     }else{
+      await this.writeProfileState(targetName,{cookies:[],origins:[]});
+     }
+    }
+    await this.persist(session);
+    this.invalidateView(session);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,previousProfile,activeProfile:targetName,importedCookies,importedOrigins};
+   }
+   if(action==='clear'){
+    const activeProfile=this.effectiveProfileName(session);
+    if(session.status==='running'&&session.context){
+     if(typeof session.context.clearCookies==='function')await session.context.clearCookies();
+     for(const page of session.pages.values()){
+      if(page.isClosed())continue;
+      await page.evaluate('(()=>{try{localStorage.clear();sessionStorage.clear();}catch{}})()').catch(()=>{});
+     }
+     session.profileOrigins.clear();
+    }
+    if(activeProfile!==ISOLATED_PROFILE_NAME)await this.writeProfileState(activeProfile,{cookies:[],origins:[]});
+    this.invalidateView(session);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,clearedProfile:activeProfile};
+   }
+   if(action==='delete'){
+    const targetName=normalizeProfileName(input.name);
+    if(targetName===DEFAULT_PROFILE_NAME||targetName===ISOLATED_PROFILE_NAME)throw new Error(`Cannot delete built-in profile "${targetName}".`);
+    const inUse=[...this.sessions.values()].some(s=>s.status==='running'&&!s.stopping&&this.effectiveProfileName(s)===targetName);
+    if(inUse)throw new Error(`Profile "${targetName}" is currently active in a running workspace. Switch away first.`);
+    await unlink(this.profileStatePath(targetName)).catch((err:NodeJS.ErrnoException)=>{if(err.code!=='ENOENT')throw err;});
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,deletedProfile:targetName};
+   }
+   throw new Error(`Unsupported profile action: ${action}`);
+  }catch(error){
+   await this.finishActivity(session,activityId,true,session.activeId);
+   throw error;
+  }
+ }
  async sharedStateStatus():Promise<{exists:boolean;path:string;updatedAt:number|null;cookieCount:number;originCount:number;engine:BrowserEngine;profileMode:ProfileMode;systemChromePath:string|null;fontsConfPath:string;hasFontsConf:boolean;runningWorkspaces:{id:string;label:string}[]}>{
   const fontsConfPath=path.join(this.runtimeRoot,'fonts.conf');
   const [hasFontsConf,systemChromePath]=await Promise.all([access(fontsConfPath).then(()=>true,()=>false),this.findSystemChrome()]);
   let exists=false,updatedAt:number|null=null,cookieCount=0,originCount=0;
+  let displayPath=this.profileStatePath(DEFAULT_PROFILE_NAME);
   try{
-   const info=await stat(this.sharedStatePath);
-   if(info.isFile()){
-    const state=await this.readStorageStateFile(this.sharedStatePath);
-    exists=true;updatedAt=Math.round(info.mtimeMs);cookieCount=state.cookies.length;originCount=state.origins?.length??0;
+   const state=await this.readProfileState(DEFAULT_PROFILE_NAME);
+   if(state){
+    exists=true;cookieCount=state.cookies.length;originCount=state.origins?.length??0;
+    const info=await stat(displayPath).catch(()=>stat(this.sharedStatePath));
+    updatedAt=Math.round(info.mtimeMs);
    }
   }catch{}
   const runningWorkspaces=[...this.sessions.values()].filter(item=>item.status==='running'&&!item.stopping).map(item=>({id:item.workspaceId,label:this.workspaceLabels.get(item.workspaceId)??item.label??item.workspaceId}));
-  return {exists,path:this.sharedStatePath,updatedAt,cookieCount,originCount,engine:this.engine,profileMode:this.profileMode,systemChromePath,fontsConfPath,hasFontsConf,runningWorkspaces};
+  return {exists,path:displayPath,updatedAt,cookieCount,originCount,engine:this.engine,profileMode:this.profileMode,systemChromePath,fontsConfPath,hasFontsConf,runningWorkspaces};
  }
  private async refreshDocumentRevision(session:LiveSession,page:Page):Promise<void>{
   const tabId=this.pageId(session,page),info=tabId?session.pageState.get(tabId):undefined,cdp=tabId?session.pageCdp.get(tabId):undefined;if(!info||!cdp)return;
@@ -1122,7 +1350,7 @@ export class BrowserManager{
  }
  private async performAction(workspaceId:string,action:BrowserAction,originalTarget?:string|null,target?:BrowserTarget):Promise<BrowserSession>{
   const session=this.session(workspaceId);await this.load(session);
-   if(action.kind==='mode'){if(session.mode!==action.mode)this.endInputStream(session);session.mode=action.mode;await this.persist(session);return this.state(workspaceId);}
+   if(action.kind==='mode'){const prevMode=session.mode;if(session.mode!==action.mode)this.endInputStream(session);session.mode=action.mode;if(prevMode==='manual'&&action.mode==='agent')await this.syncProfileFromSession(session).catch(()=>{});await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='settings'){session.settings=browserSettingsSchema.parse({...session.settings,...action.settings});if(!session.settings.autoRecover&&session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;session.status='error';}await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='cleanup'){await this.cleanArtifacts(session);return this.state(workspaceId);}
    if(action.kind==='fitStage'){
@@ -1288,7 +1516,8 @@ export class BrowserManager{
  async setAgentId(workspaceId:string,agentId:string|null):Promise<void>{const session=this.session(workspaceId);session.agentId=agentId;await this.atomicPrivate(path.join(path.dirname(this.metadataPath(workspaceId)),'agent.json'),JSON.stringify({agentId})+'\n');}
  async getAgentId(workspaceId:string):Promise<string|null>{const session=this.session(workspaceId);await this.load(session);return session.agentId;}
  private async stopSession(session:LiveSession,preserveDesired:boolean):Promise<void>{
-  if(session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;}if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}
+  if(session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;}if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}if(session.profileSyncTimer){clearTimeout(session.profileSyncTimer);session.profileSyncTimer=undefined;}
+  if(session.status==='running'&&session.context)await withTimeout(this.syncProfileFromSession(session).catch(()=>{}),3000,()=>undefined);
   this.rememberTabs(session);session.stopping=true;if(!preserveDesired)session.desiredRunning=false;session.activity.failRunning(true);session.leases.clear();let persistenceError:unknown;try{await this.persist(session);}catch(error){persistenceError=error;}
   const child=session.child;session.generation++;this.endInputStream(session);session.token=null;session.viewers.clear();session.sandbox=null;
   // Disconnecting must not wait on a page that stopped answering; the process is ended below either way.

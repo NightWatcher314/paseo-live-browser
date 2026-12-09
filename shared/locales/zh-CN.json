@@ -705,6 +705,7 @@
     "diagnostics": "查看页面诊断",
     "tabs": "查看标签列表",
     "batch": "批量执行操作",
+    "profile": "管理浏览器 Profile",
     "operation": "浏览器操作"
   },
   "reading": {
@@ -749,7 +750,8 @@
     "unsupportedTool": "共享浏览器不提供工具 {name}。请使用工具列表里的浏览器工具。",
     "selectionFailed": "无法选择共享浏览器的目标标签页：{error}",
     "batchInvalid": "browser_batch 需要 1 到 30 步的 steps 数组，每步 arguments 必须是对象。",
-    "batchUnsupportedTool": "browser_batch 不支持步骤工具 {name}。"
+    "batchUnsupportedTool": "browser_batch 不支持步骤工具 {name}。",
+    "profileFailed": "浏览器 Profile 操作失败。"
   },
   "runtimeSettings": {
     "description": "配置主 Agent 自动挂载、浏览器引擎、中文字体与共享登录态复用。",

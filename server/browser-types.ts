@@ -68,6 +68,8 @@ export interface BrowserContext {
   setDefaultNavigationTimeout(timeout:number):void;
   storageState?():Promise<BrowserStorageState>;
   addCookies?(cookies:BrowserCookie[]):Promise<void>;
+  clearCookies?():Promise<void>;
+  addInitScript?(script:string|((arg:any)=>unknown),arg?:any):Promise<void>;
   on(event:'page',listener:(page:BrowserPage)=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
 }

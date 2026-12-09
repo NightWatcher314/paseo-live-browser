@@ -730,6 +730,7 @@
     "diagnostics": "View page diagnostics",
     "tabs": "View tab list",
     "batch": "Run batch actions",
+    "profile": "Manage browser profile",
     "operation": "Browser operation"
   },
   "reading": {
@@ -774,7 +775,8 @@
     "unsupportedTool": "The shared browser does not provide tool {name}. Use a browser tool from the tool list.",
     "selectionFailed": "Could not select the shared browser's target tab: {error}",
     "batchInvalid": "browser_batch requires a non-empty steps array (1 to 30 steps) with object arguments.",
-    "batchUnsupportedTool": "browser_batch does not support step tool {name}."
+    "batchUnsupportedTool": "browser_batch does not support step tool {name}.",
+    "profileFailed": "Browser profile operation failed."
   },
   "runtimeSettings": {
     "description": "Configure main-agent auto-attachment, browser engine, CJK fonts, and shared login state reuse.",
