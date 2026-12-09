@@ -159,15 +159,16 @@ export function TakeoverSheet({ theme, open, onClose, request, editable = false,
 
 const qualities: readonly { value: BrowserFrameQuality; label: string; icon: string; tone: Tone }[] = [{ value: 'smooth', get label() { return t("browserTools.smooth"); }, icon: 'Zap', tone: 'cyan' }, { value: 'balanced', get label() { return t("browserTools.balanced"); }, icon: 'Scale', tone: 'cyan' }, { value: 'sharp', get label() { return t("browserTools.sharp"); }, icon: 'Sparkles', tone: 'cyan' }];
 export function qualityLabel(value: BrowserFrameQuality): string { return qualities.find((item) => item.value === value)?.label ?? value; }
-export function ViewSheet({ theme, open, onClose, quality, onQuality, manual, agentMode, onMatch, onFitWidth, onPreset, paused, onTogglePause, onRefresh, metrics, viewport, scale, devicePreset, viewerCount }: {
+export function ViewSheet({ theme, open, onClose, quality, onQuality, manual, agentMode, onMatch, onFitWidth, autoFit, onToggleAutoFit, onPreset, paused, onTogglePause, onRefresh, metrics, viewport, scale, devicePreset, viewerCount }: {
   theme: Theme; open: boolean; onClose: () => void; quality: BrowserFrameQuality; onQuality: (value: BrowserFrameQuality) => void; manual: boolean; agentMode: boolean;
-  onMatch: () => void; onFitWidth: () => void; onPreset: (preset: 'desktop' | 'iphone' | 'pixel' | 'ipad') => void; paused: boolean; onTogglePause: () => void; onRefresh: () => void;
+  onMatch: () => void; onFitWidth: () => void; autoFit?: boolean; onToggleAutoFit?: () => void; onPreset: (preset: 'desktop' | 'iphone' | 'pixel' | 'ipad') => void; paused: boolean; onTogglePause: () => void; onRefresh: () => void;
   devicePreset?: string; viewerCount?: number; metrics: FrameMetrics | null; viewport: { width: number; height: number } | null; scale: number;
 }) {
   return <Sheet title={t("browserTools.view")} open={open} onClose={onClose}>
     <Group theme={theme} label={t("browserTools.quality")} icon="Gauge" tone="cyan"><Segmented theme={theme} value={quality} options={qualities} onChange={onQuality} accessibilityLabel={t("browserTools.quality")} /></Group>
     <Group theme={theme} label={t("browserTools.pageSize")} icon="Scan" tone="teal">
       <View style={wrap}>
+        {onToggleAutoFit ? <Button theme={theme} label={autoFit ? t("browserTools.autoFitOn") : t("browserTools.autoFitOff")} icon="Maximize2" size="sm" tone={autoFit ? 'teal' : undefined} testID="server-browser-autofit" onPress={onToggleAutoFit} /> : null}
         <Button theme={theme} label={t("browserTools.matchWindow")} icon="Scan" size="sm" disabled={!manual} testID="server-browser-viewport-match" onPress={onMatch} />
         <Button theme={theme} label={t("browserTools.fullWidth")} icon="Columns2" size="sm" disabled={!manual} testID="server-browser-fit-width" onPress={onFitWidth} />
       </View>

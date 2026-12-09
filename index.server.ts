@@ -4,6 +4,7 @@ import { registerClientChunks } from "./server/ui-chunk";
 import type { PluginServerContext, PluginHandlerContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
 import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
+import { frameStreamSubscription } from './shared/screencast';
 import { browserActivitySubscription } from './shared/workspace-tabs';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
 import { BrowserAgentDirectory, BrowserAgentService, WorkspaceDirectory, browserOptions, workspaceServices, type PaseoWorkspace } from './server/service';
@@ -125,6 +126,14 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
    void push({workspaceId,generation,autoOpenTab:runtimeConfig.autoOpenTab}).catch(()=>{});
   });
   signal.addEventListener('abort',unsub,{once:true});
+ });
+ (server.handle as unknown as (contract:typeof frameStreamSubscription,handler:(input:{workspaceId:string;quality:'smooth'|'balanced'|'sharp';maxWidth?:number;maxHeight?:number;viewerId?:string},ctx:{paseo:Paseo;push:(event:unknown)=>Promise<void>;signal:AbortSignal})=>Promise<void>)=>void)(frameStreamSubscription,async(input,{paseo,push,signal})=>{
+  if(typeof manager.streamFrames!=='function')return;
+  await validate(paseo,input.workspaceId);
+  if(signal.aborted)return;
+  manager.streamFrames(input.workspaceId,{quality:input.quality??'sharp',maxWidth:input.maxWidth,maxHeight:input.maxHeight,viewerId:input.viewerId},async(event)=>{
+   if(!signal.aborted)await push(event).catch(()=>{});
+  },signal);
  });
  // Orphan cleanup deliberately bypasses require(): an archived workspace has no normal panel entry.
  handle(orphanRpc,async(_input,{paseo})=>({items:await manager.listOrphans((await directory.list(paseo)).map(item=>item.id))}));

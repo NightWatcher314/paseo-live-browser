@@ -4,11 +4,12 @@ import { openExternalUrl, useRpc, type PluginSurfaceProps, type PluginWorkspaceP
 import { Icon, useToast } from '@getpaseo/plugin/client/react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, KeyboardAvoidingView, PanResponder, PixelRatio, Platform, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
+import { Image, KeyboardAvoidingView, PanResponder, PixelRatio, Platform, Pressable, ScrollView, Text, View, type GestureResponderEvent } from 'react-native';
 import {
   actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, portsRpc, servicesRpc, stopOrphanRpc, readPageRpc, startRpc, stateRpc,
   type BrowserAction, type BrowserAgentPort, type BrowserInputEvent, type BrowserService, type BrowserTarget, type BrowserFrameQuality as FrameQuality, type BrowserFrameResult, type BrowserOverviewItem, type BrowserProfile, type BrowserReading, type BrowserSession, type BrowserWorkspace,
 } from '../shared/browser';
+import type { FrameStreamEvent, FrameStreamInput } from '../shared/screencast';
 import { bindInput, contextHolds, editDraft, emptyDraft, followBatch, frameInScope, frameMatchesSession, sameTarget, type InputRequest } from './input-target';
 import { dropAll, droppedMessage, enqueueInput, nextInputSeq, settleBatch, splitText, takeBatch, type QueuedInput } from './input-queue';
 import { frameCache, retainFrameHost } from './frame-cache';
@@ -33,8 +34,22 @@ type Theme = PluginSurfaceProps['theme'];
 type Frame = NonNullable<BrowserFrameResult['frame']>;
 type PageCheck = { name: string; status: 'ok' | 'warning' | 'error'; detail: string };
 type SheetName = 'menu' | 'tabs' | 'view' | 'reading' | 'diagnostics' | 'activity' | 'resources' | 'agent' | 'stop' | 'dialog' | 'orphans' | 'services' | 'takeover';
+export type FrameStreamSubscriber = (
+  input: FrameStreamInput,
+  onEvent: (event: FrameStreamEvent) => void,
+  onError?: () => void,
+) => () => void;
+
+type AutoTakeoverAction =
+  | { kind: 'click'; x: number; y: number }
+  | { kind: 'scroll'; deltaX: number; deltaY: number }
+  | { kind: 'tab'; tabId: string }
+  | { kind: 'closeTab'; tabId: string }
+  | { kind: 'newTab'; url?: string };
+
 type ScreenProps = PluginSurfaceProps & {
   onOpenLanguage?: () => void;
+  subscribeFrameStream?: FrameStreamSubscriber;
   workspaceId: string;
   workspaceTitle: string;
   workspace: BrowserWorkspace;
@@ -82,7 +97,7 @@ function BrowserSkeleton({ theme, compact, children }: { theme: Theme; compact: 
   </View>;
 }
 
-function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; onOpenOverview?: () => void; onOpenLanguage?: () => void }) {
+function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) {
   const getOptions = useRpc(optionsRpc);
   useEffect(() => retainFrameHost(props.host.id), [props.host.id]);
   const options = useQuery({ queryKey: ['server-browser', props.host.id, 'options', translator().language, translator().hash], queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false });
@@ -148,10 +163,10 @@ function StandaloneOrphans({ theme, hostId, onClose }: { theme: Theme; hostId: s
     onDelete={(id) => { setDeleting(id); setError(null); void remove({ workspaceId: id }).then(() => { frameCache.delete(hostId, id); void query.refetch(); }).catch((failure) => setError(errorMessage(failure))).finally(() => setDeleting(null)); }} />;
 }
 
-export function ServerBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void }) { return <BrowserShell key={props.host.id} {...props} />; }
-export function ServerBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
+export function ServerBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={props.host.id} {...props} />; }
+export function ServerBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
 
-function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, profiles, compactChrome, singleWorkspace }: ScreenProps) {
+function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, subscribeFrameStream, profiles, compactChrome, singleWorkspace }: ScreenProps) {
   const readState = useRpc(stateRpc);
   const start = useRpc(startRpc);
   const capture = useRpc(frameRpc);
@@ -186,6 +201,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const [inputOpen, setInputOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [quality, setQuality] = useState<FrameQuality>('sharp');
+  const [autoFit, setAutoFit] = useState(!compactChrome);
   const [frameMetrics, setFrameMetrics] = useState<FrameMetrics | null>(null);
   const [pageChecks, setPageChecks] = useState<PageCheck[] | null>(null);
   const [readingMode, setReadingMode] = useState<'article' | 'visible'>('article');
@@ -259,7 +275,10 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const composingRef = useRef(false);
   const frameNodeRef = useRef<unknown>(null);
   frameNodeRef.current = frameNode;
-  const controllerRef = useRef<{ canControl: boolean; canType: boolean; scale: number }>({ canControl: false, canType: false, scale: 1 });
+  const controllerRef = useRef<{ canControl: boolean; canType: boolean; canAutoTakeover: boolean; scale: number }>({ canControl: false, canType: false, canAutoTakeover: false, scale: 1 });
+  const streamActiveRef = useRef(false);
+  const streamLastFrameAtRef = useRef(0);
+  const autoTakeoverInFlight = useRef(false);
   const appActiveRef = useRef(appActive);
   appActiveRef.current = appActive;
   const colors = theme.colors;
@@ -390,19 +409,76 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     return () => { cancelled = true; clearTimeout(timer); };
   }, [workspaceId, appActive, paused, stateMutation.mutateAsync, updateSession, clearFrame, host.id]);
 
+  // Real-time CDP Page.startScreencast push stream; falls back automatically to polling when unavailable.
+  const streamLimits = frameLimits(stageSize, PixelRatio.get());
+  const streamMaxW = streamLimits?.maxWidth;
+  const streamMaxH = streamLimits?.maxHeight;
+  useEffect(() => {
+    streamActiveRef.current = false;
+    if (!subscribeFrameStream || paused || !appActive || session?.status !== 'running') return;
+    let active = true;
+    const unsubscribe = subscribeFrameStream(
+      { workspaceId, quality, ...(streamMaxW ? { maxWidth: streamMaxW } : {}), ...(streamMaxH ? { maxHeight: streamMaxH } : {}), viewerId: viewerId.current },
+      (event) => {
+        if (!active || !alive.current) return;
+        streamActiveRef.current = true;
+        if (event.session) updateSession(event.session, event.sessionRevision ?? null);
+        const current = sessionRef.current;
+        if (event.frame && frameInScope(event.frame, current)) {
+          frameIdRef.current = event.frame.id;
+          frameRef.current = event.frame;
+          setFrame(event.frame);
+          const now = Date.now();
+          const prev = streamLastFrameAtRef.current;
+          streamLastFrameAtRef.current = now;
+          if (metricsVisibleRef.current) {
+            setFrameMetrics({
+              latency: Math.max(0, now - event.frame.capturedAt),
+              interval: prev ? now - prev : null,
+              kilobytes: Math.round(event.frame.dataUrl.length / 1024),
+              scale: event.frame.scale ?? null,
+              degraded: false,
+            });
+          }
+        }
+        setFrameError(current?.error ?? null);
+      },
+      () => { streamActiveRef.current = false; },
+    );
+    return () => { active = false; streamActiveRef.current = false; unsubscribe(); };
+  }, [subscribeFrameStream, paused, appActive, session?.status, workspaceId, quality, streamMaxW, streamMaxH, updateSession]);
+
   useEffect(() => {
     if (paused || !appActive || (session?.status !== 'running' && session?.status !== 'recovering')) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const next = async () => {
       const cycleStarted = Date.now();
-      await refreshRef.current();
-      const targetInterval = frameDelay(pacingRef.current, qualityRef.current, sessionRef.current?.status === 'recovering');
+      if (!streamActiveRef.current) await refreshRef.current();
+      const targetInterval = streamActiveRef.current ? 1000 : frameDelay(pacingRef.current, qualityRef.current, sessionRef.current?.status === 'recovering');
       if (!cancelled) timer = setTimeout(next, Math.max(60, targetInterval - (Date.now() - cycleStarted)));
     };
     timer = setTimeout(next, frameTargetMs[quality]);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [paused, appActive, session?.status, quality]);
+
+  // Auto-fit desktop custom viewport to fill the available panel stage without gray bars.
+  useEffect(() => {
+    if (!autoFit || compactChrome || !appActive || session?.status !== 'running' || session.devicePreset !== 'custom') return;
+    if (stageSize.width < 480 || stageSize.height < 360) return;
+    const targetW = Math.max(480, Math.min(2560, Math.floor(stageSize.width / 8) * 8));
+    const targetH = Math.max(360, Math.min(1600, Math.floor(stageSize.height / 8) * 8));
+    if (Math.abs(targetW - session.width) < 16 && Math.abs(targetH - session.height) < 16) return;
+    const timer = setTimeout(() => {
+      const cur = sessionRef.current;
+      if (!alive.current || !cur || cur.status !== 'running' || cur.devicePreset !== 'custom' || cur.agentBusy || actionBusyRef.current) return;
+      if (Math.abs(targetW - cur.width) < 16 && Math.abs(targetH - cur.height) < 16) return;
+      void serialize(() => act({ workspaceId, action: { kind: 'fitStage', width: targetW, height: targetH } })).then((next) => {
+        if (alive.current) { updateSession(next); if (!streamActiveRef.current) void refreshRef.current(true); }
+      }, () => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [autoFit, compactChrome, appActive, session?.status, session?.devicePreset, session?.width, session?.height, stageSize.width, stageSize.height, serialize, act, workspaceId, updateSession]);
 
   async function perform(action: BrowserAction, label = t("browserUi.working"), capturedTarget?: BrowserTarget | null) {
     if (actionBusyRef.current || !alive.current) return false;
@@ -591,12 +667,18 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     if (!target || (!riding && !contextHolds(target, sessionRef.current))) { reportLoss(compositionDropped()); return; }
     for (const part of splitText(value)) queueLive({ kind: 'text', text: part }, target);
   }, [queueLive, reportLoss]);
+  const autoTakeoverRef = useRef<(then: AutoTakeoverAction, target: BrowserTarget | null) => void>(() => {});
   const queueScroll = useCallback((displayX: number, displayY: number, eventTarget?: BrowserTarget | null) => {
-    if (!controllerRef.current.canControl) return;
     const scale = controllerRef.current.scale, clamp = (value: number) => Math.round(Math.max(-3000, Math.min(3000, value * scale)));
     const deltaX = clamp(displayX), deltaY = clamp(displayY);
     if (Math.abs(deltaX) + Math.abs(deltaY) < 1) return;
-    enqueueLive({ kind: 'scroll', deltaX, deltaY }, undefined, eventTarget ?? displayedRef.current);
+    if (controllerRef.current.canControl) {
+      enqueueLive({ kind: 'scroll', deltaX, deltaY }, undefined, eventTarget ?? displayedRef.current);
+      return;
+    }
+    if (controllerRef.current.canAutoTakeover) {
+      autoTakeoverRef.current({ kind: 'scroll', deltaX, deltaY }, eventTarget ?? displayedRef.current);
+    }
   }, [enqueueLive]);
   // On Android the SwipeShield's scroll views own drags while you control the page, so the drawer cannot take them.
   const shieldRef = useRef(false);
@@ -613,7 +695,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       if (gesture.numberActiveTouches <= 1) panTarget.current = displayedRef.current ? { ...displayedRef.current } : null;
       return false;
     },
-    onMoveShouldSetPanResponderCapture: (_event, gesture) => controllerRef.current.canControl && !shieldRef.current && Math.abs(gesture.dx) + Math.abs(gesture.dy) > 10,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => (controllerRef.current.canControl || controllerRef.current.canAutoTakeover) && !shieldRef.current && Math.abs(gesture.dx) + Math.abs(gesture.dy) > 10,
     onPanResponderGrant: () => { suppressFrameClick.current = true; pressLocation.current = null; },
     onPanResponderTerminationRequest: () => false,
     onPanResponderRelease: (_event, gesture) => finishDrag(gesture.dx, gesture.dy),
@@ -625,6 +707,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const hasBrowser = !!session && (running || recovering);
   const manualMode = running && session.mode === 'manual';
   const manual = manualMode && !session.agentBusy && !busy;
+  const agentControlled = running && session.mode === 'agent';
   // frameLive: a loaded picture of the current page context; typing, scrolling and page commands use it. frameReady: it is
   // also the latest picture (no input since), which a click needs.
   const frameLive = !!frame && !!displayedId && frameInScope(frame, session) && !frameError;
@@ -632,23 +715,38 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const canType = !!manualMode && frameLive && !session?.dialog;
   const canControl = canType;
   const canClick = canType && frameReady;
+  const canAutoTakeover = !!agentControlled && frameLive && !session?.dialog;
   const geometry = computeViewportLayout({ containerWidth: stageSize.width, containerHeight: stageSize.height, frameWidth: frame?.width || session?.width || 0, frameHeight: frame?.height || session?.height || 0 });
-  controllerRef.current = { canControl, canType, scale: geometry.scale > 0 ? 1 / geometry.scale : 1 };
+  controllerRef.current = { canControl, canType, canAutoTakeover, scale: geometry.scale > 0 ? 1 / geometry.scale : 1 };
   // The keyboard stays bound while you control the page, through picture refreshes; keys typed between pictures still count.
   const keyboardOn = !!manualMode && !session?.dialog;
+  const wheelOn = !!running && !session?.dialog;
   shieldRef.current = Platform.OS === 'android' && keyboardOn && stageSize.width > 0 && stageSize.height > 0;
   useEffect(() => {
+    if (!wheelOn || !frameNode) return;
+    return bindFrameWheel(frameNode, queueScroll);
+  }, [wheelOn, frameNode, queueScroll]);
+  useEffect(() => {
     if (!keyboardOn || !frameNode) return;
-    const wheel = bindFrameWheel(frameNode, queueScroll);
-    const keyboard = bindFrameKeyboard(frameNode, (action) => enqueueLive(action), { onComposing, onComposed, onCompositionDropped: () => { compositionTarget.current = null; composingRef.current = false; if (alive.current) reportLoss(compositionDropped()); } });
-    return () => { wheel(); keyboard(); };
-  }, [keyboardOn, frameNode, queueScroll, enqueueLive, onComposing, onComposed, reportLoss]);
-  const agentControlled = running && session.mode === 'agent';
+    return bindFrameKeyboard(frameNode, (action) => enqueueLive(action), { onComposing, onComposed, onCompositionDropped: () => { compositionTarget.current = null; composingRef.current = false; if (alive.current) reportLoss(compositionDropped()); } });
+  }, [keyboardOn, frameNode, enqueueLive, onComposing, onComposed, reportLoss]);
+
+  function autoTakeover(then: AutoTakeoverAction, target: BrowserTarget | null) {
+    if (autoTakeoverInFlight.current || actionBusyRef.current || !alive.current) return;
+    const effectiveTarget = target ?? displayedRef.current;
+    if (!effectiveTarget) return;
+    autoTakeoverInFlight.current = true;
+    void perform({ kind: 'takeover', then }, t("browserUi.takingManualControl"), effectiveTarget).then((done) => {
+      if (done && alive.current) toast.show(t("browserUi.switchedToManual"));
+    }).finally(() => {
+      autoTakeoverInFlight.current = false;
+    });
+  }
+  autoTakeoverRef.current = autoTakeover;
 
   function pressFrame(event: GestureResponderEvent) {
     if (suppressFrameClick.current) { suppressFrameClick.current = false; return; }
-    if (agentControlled) { toast.show(t("browserUi.switchToManualToInteractWithThe")); return; }
-    if (!canControl || !frame || geometry.scale <= 0 || !session) return;
+    if (!frame || geometry.scale <= 0 || !session || session.dialog) return;
     // Native onPress has local coordinates. React Native Web dispatches its final
     // click as a MouseEvent, so keep the normalized responder position from press-in.
     const position = Number.isFinite(event.nativeEvent.locationX) && Number.isFinite(event.nativeEvent.locationY)
@@ -657,6 +755,13 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     pressLocation.current = null;
     if (!position) return;
     focusFrame(frameNode, position);
+    if (agentControlled) {
+      const point = mapViewportPoint(position, geometry, { frameWidth: frame.width, frameHeight: frame.height });
+      if (point) autoTakeover({ kind: 'click', x: point.x, y: point.y }, pressTarget.current);
+      pressTarget.current = null;
+      return;
+    }
+    if (!canControl) return;
     // The picture on screen predates your last input: the page may have changed under that spot, so this click waits for you.
     if (!canClick || !pressTarget.current || pressTarget.current.viewRevision !== frame.viewRevision) { pressTarget.current = null; flashHint(t("browserUi.theViewIsUpdatingClickAgainOn")); return; }
     const point = mapViewportPoint(position, geometry, { frameWidth: frame.width, frameHeight: frame.height });
@@ -827,7 +932,35 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
           <IconButton theme={theme} icon="Plus" label={t("browserUi.openAnotherWorkspaceSBrowser")} size="sm" testID="server-browser-workspace-add" onPress={onPickWorkspace} />
           {!!session?.agentId && !!navigation && <Button theme={theme} label={session.agentAvailability === 'unavailable' ? t("browserUi.reconnectAgent") : t("browserUi.openAgent")} icon="Bot" size="sm" variant="ghost" tone={controlLooks.agent.hue} busy={openingAgent} accessibilityLabel={t("browserUi.openLinkedAgent2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) })} testID="server-browser-identity-open-agent" onPress={() => { void openConnectedAgent(); }} />}
         </View> : null}
-        <View testID="server-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
+        {running && session.tabs.length > 0 ? <View testID="server-browser-web-tabs" style={{ flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: space.sm, gap: space.xs, backgroundColor: colors.surface1, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ alignItems: 'center', gap: space.xs }}>
+            {session.tabs.map((tab) => {
+              const canClose = !tab.pinned && session.tabs.length > 1;
+              const tabLabel = tab.title || pageHost(tab.url);
+              return <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', height: 26, maxWidth: 200, minWidth: 72, borderRadius: radius.sm, backgroundColor: tab.active ? colors.surface0 : 'transparent', borderWidth: tab.active ? hairline : 0, borderColor: colors.border, paddingLeft: space.sm, paddingRight: canClose ? space.xs : space.sm, gap: space.xs }}>
+                <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab.active }} disabled={!!busy} onPress={() => {
+                  if (tab.active) return;
+                  if (session.mode === 'manual') void perform({ kind: 'tab', tabId: tab.id }, t("browserUi.switchingTabs"));
+                  else autoTakeover({ kind: 'tab', tabId: tab.id }, displayedRef.current);
+                }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+                  {tab.pinned ? <Icon name="Pin" size={11} color={colors.foregroundMuted} /> : null}
+                  <Text numberOfLines={1} style={{ fontSize: fontSize.meta, color: tab.active ? colors.foreground : colors.foregroundMuted, fontWeight: tab.active ? '500' : '400' }}>{tabLabel}</Text>
+                </Pressable>
+                {canClose ? <Pressable accessibilityRole="button" accessibilityLabel={t("browserUi.closeWebTab")} disabled={!!busy} hitSlop={4} onPress={() => {
+                  if (session.mode === 'manual') void perform({ kind: 'closeTab', tabId: tab.id }, t("browserUi.closingTheTab"));
+                  else autoTakeover({ kind: 'closeTab', tabId: tab.id }, displayedRef.current);
+                }} style={{ width: 16, height: 16, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm }}>
+                  <Icon name="X" size={11} color={colors.foregroundMuted} />
+                </Pressable> : null}
+              </View>;
+            })}
+            {session.tabs.length < (session.settings?.maxTabs || 20) ? <IconButton theme={theme} icon="Plus" label={t("browserUi.newWebTab")} size="sm" disabled={!!busy} testID="server-browser-web-tab-new" onPress={() => {
+              if (session.mode === 'manual') void perform({ kind: 'newTab' }, t("browserUi.creatingATab"));
+              else autoTakeover({ kind: 'newTab' }, displayedRef.current);
+            }} /> : null}
+          </ScrollView>
+        </View> : null}
+        <View testID="server-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, borderTopWidth: hairline, borderTopColor: colors.border }}>
           {singleWorkspace ? <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="server-browser-workspace-picker" onPress={onOpenOverview} /> : null}
           {back}
           <IconButton theme={theme} icon="ArrowRight" label={t("browserUi.forward")} size="sm" disabled={!navigable} testID="server-browser-forward" onPress={() => navigateOrTakeOver({ kind: 'forward' }, t("browserUi.goingForward"))} />
@@ -894,7 +1027,9 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       ports={portsView(!(manual && frameLive && (session?.tabs.length ?? 0) < (session?.settings?.maxTabs || 20)))} /> : null}
     {takeover && present('takeover') ? <TakeoverSheet theme={theme} open={sheet === 'takeover'} onClose={() => setSheet((current) => current === 'takeover' ? null : current)} request={takeover.then} editable={takeover.editable} stale={takeoverStale} busy={!!busy && busyKind === 'takeover'} onConfirm={confirmTakeover} /> : null}
     {present('view') ? <ViewSheet theme={theme} open={sheet === 'view'} onClose={() => setSheet((current) => current === 'view' ? null : current)} quality={quality} onQuality={selectQuality} manual={!!manual && frameLive} agentMode={session?.mode !== 'manual'}
-      onMatch={() => { void matchWindow(); }} onFitWidth={() => { setSheet(null); void perform({ kind: 'fitWidth' }, t("browserUi.fittingThePageWidth")); }} onPreset={(preset) => { setSheet(null); void perform({ kind: 'devicePreset', preset }, t("browserUi.switchingDeviceEmulation")); }}
+      onMatch={() => { void matchWindow(); }} onFitWidth={() => { setSheet(null); void perform({ kind: 'fitWidth' }, t("browserUi.fittingThePageWidth")); }}
+      autoFit={autoFit} onToggleAutoFit={!compactChrome ? () => { setAutoFit((value) => !value); } : undefined}
+      onPreset={(preset) => { setAutoFit(false); setSheet(null); void perform({ kind: 'devicePreset', preset }, t("browserUi.switchingDeviceEmulation")); }}
       paused={paused} onTogglePause={() => { setPaused((value) => !value); if (paused) void refreshFrame(); }} onRefresh={() => { void refreshFrame(); }}
       devicePreset={session?.devicePreset} viewerCount={session?.viewerCount} metrics={frameMetrics} viewport={session && hasBrowser ? { width: session.width, height: session.height } : null} scale={geometry.scale} /> : null}
     {present('reading') ? <ReadingSheet theme={theme} open={sheet === 'reading'} onClose={() => setSheet((current) => current === 'reading' ? null : current)} mode={readingMode} onMode={(mode) => { setReadingMode(mode); setReading(null); }} query={readingQuery} onQuery={setReadingQuery}

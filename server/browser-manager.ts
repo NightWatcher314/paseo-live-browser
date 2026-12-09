@@ -833,6 +833,109 @@ export class BrowserManager{
   if(frame&&(frame.tabId!==session.activeTabId||(frame.inputScope?frame.inputScope!==session.inputScope:frame.viewRevision!==session.viewRevision)))frame=null;
   return knownRevision===revision?{sessionRevision:revision,frame}:{session,sessionRevision:revision,frame};
  }
+ /** Stream real-time CDP Page.startScreencast frames to a connected viewer, following tab switches, resizes and restarts. */
+ streamFrames(
+  workspaceId:string,
+  options:{quality:BrowserFrameQuality;maxWidth?:number;maxHeight?:number;viewerId?:string},
+  push:(event:BrowserFrameResult)=>Promise<void>,
+  signal:AbortSignal,
+ ):void{
+  const session=this.session(workspaceId);
+  const quality=options.quality==='smooth'?55:options.quality==='balanced'?75:85;
+  const maxWidth=options.maxWidth?Math.max(64,Math.min(2560,Math.round(options.maxWidth))):2560;
+  const maxHeight=options.maxHeight?Math.max(64,Math.min(1600,Math.round(options.maxHeight))):1600;
+  const minIntervalMs=45;
+  let activeCdp:BrowserCDPSession|null=null;
+  let attachedKey='';
+  let knownRevision:string|undefined;
+  let lastPushAt=0;
+  let closed=false;
+  let syncing=false;
+
+  const detach=async()=>{
+   const cdp=activeCdp;activeCdp=null;attachedKey='';
+   if(!cdp)return;
+   await cdp.send('Page.stopScreencast').catch(()=>{});
+   await cdp.detach().catch(()=>{});
+  };
+
+  const emitFrame=async(tabId:string,base64:string,cssWidth:number,cssHeight:number)=>{
+   if(closed||signal.aborted||this.disposed)return;
+   if(options.viewerId)session.viewers.set(options.viewerId,this.now());
+   if(session.status!=='running'||session.activeId!==tabId||session.dialog)return;
+   const viewRevision=session.viewRevision;
+   const inputScope=this.inputScope(session);
+   const documentScope=this.documentScope(session);
+   const id=createHash('sha256').update(tabId).update(viewRevision).update(base64).digest('hex').slice(0,24);
+   const frame={
+    id,tabId,viewRevision,
+    ...(inputScope?{inputScope}:{}),
+    ...(documentScope?{documentScope}:{}),
+    dataUrl:`data:image/jpeg;base64,${base64}`,
+    width:cssWidth>0?cssWidth:session.width,
+    height:cssHeight>0?cssHeight:session.height,
+    capturedAt:Date.now(),
+   };
+   const payload=await this.frameResult(workspaceId,frame,knownRevision);
+   knownRevision=payload.sessionRevision;
+   await push(payload);
+  };
+
+  const syncAttachment=async()=>{
+   if(closed||signal.aborted||this.disposed||syncing)return;
+   syncing=true;
+   try{
+    if(options.viewerId)session.viewers.set(options.viewerId,this.now());
+    await this.load(session);
+    if(session.status!=='running'||!session.context||session.dialog){await detach();return;}
+    await this.syncPages(session);
+    const page=this.activePage(session),tabId=session.activeId;
+    if(!page||!tabId||page.isClosed()){await detach();return;}
+    const key=`${session.generation}:${tabId}:${session.width}x${session.height}`;
+    if(key===attachedKey&&activeCdp)return;
+    await detach();
+    if(closed||signal.aborted||this.disposed)return;
+    const cdp=await session.context.newCDPSession(page);
+    if(closed||signal.aborted||this.disposed||session.activeId!==tabId){await cdp.detach().catch(()=>{});return;}
+    activeCdp=cdp;attachedKey=key;
+    let ackChain=Promise.resolve();
+    cdp.on?.('Page.screencastFrame',(raw:unknown)=>{
+     const ev=raw as {data?:string;sessionId?:number;metadata?:{deviceWidth?:number;deviceHeight?:number}};
+     if(!ev?.data||typeof ev.sessionId!=='number')return;
+     const sid=ev.sessionId,data=ev.data;
+     const w=ev.metadata?.deviceWidth??session.width,h=ev.metadata?.deviceHeight??session.height;
+     ackChain=ackChain.then(async()=>{
+      if(closed||signal.aborted||activeCdp!==cdp)return;
+      try{
+       const gap=minIntervalMs-(Date.now()-lastPushAt);
+       if(gap>0)await sleep(gap);
+       if(closed||signal.aborted||activeCdp!==cdp)return;
+       lastPushAt=Date.now();
+       await emitFrame(tabId,data,w,h);
+      }catch{}
+      if(!closed&&!signal.aborted&&activeCdp===cdp){
+       await cdp.send('Page.screencastFrameAck',{sessionId:sid}).catch(()=>{});
+      }
+     });
+    });
+    await cdp.send('Page.startScreencast',{format:'jpeg',quality,maxWidth,maxHeight,everyNthFrame:1});
+    // Send one immediate snapshot so already-painted static pages render immediately.
+    try{
+     const initial=await this.frame(workspaceId,null,options.quality,{maxWidth,maxHeight,sessionRevision:knownRevision,viewerId:options.viewerId});
+     knownRevision=initial.sessionRevision;
+     if(initial.frame&&!closed&&!signal.aborted)await push(initial);
+    }catch{}
+   }catch{
+    await detach();
+   }finally{syncing=false;}
+  };
+
+  void syncAttachment();
+  const timer=setInterval(()=>{void syncAttachment();},400);
+  timer.unref?.();
+  const stop=()=>{if(closed)return;closed=true;clearInterval(timer);void detach();};
+  signal.addEventListener('abort',stop,{once:true});
+ }
  private async serialized<T>(session:LiveSession,operation:()=>Promise<T>):Promise<T>{const result=session.tail.then(operation,operation);session.tail=result.then(()=>{},()=>{});return result;}
  private async cleanArtifacts(session:LiveSession):Promise<void>{if(session.artifactTask)return session.artifactTask;session.artifactTask=(async()=>{const result=await maintainArtifacts(this.artifactDir(session.workspaceId),session.settings);session.artifactBytes=result.bytes;session.artifactCount=result.count;session.cleanedArtifacts+=result.cleaned;})().finally(()=>{session.artifactTask=undefined;});return session.artifactTask;}
  /** What a manual target is checked against: the exact picture for clicks, the page context for everything else. */
@@ -845,7 +948,7 @@ export class BrowserManager{
   // Stopping or restarting ends the browser itself, so it never queues behind a page call that does not return.
   const lifecycle=action.kind==='stop'||action.kind==='restart'||action.kind==='handleDialog'||action.kind==='mode';
   const run=async()=>{
-  if(action.kind==='settings'||action.kind==='cleanup'||action.kind==='handleDialog')return this.performAction(workspaceId,action);
+  if(action.kind==='settings'||action.kind==='cleanup'||action.kind==='handleDialog'||action.kind==='fitStage')return this.performAction(workspaceId,action);
   if(!lifecycle)await this.syncPages(session);
   if(needsManualTarget(action)){const viewed=this.activePage(session);if(viewed)await this.refreshDocumentRevision(session,viewed);assertManualTarget(target,this.manualContext(session),action.kind==='click');}
   const originalTarget='tabId'in action?action.tabId:action.kind==='newTab'?null:session.activeId;
@@ -949,6 +1052,18 @@ export class BrowserManager{
    if(action.kind==='mode'){if(session.mode!==action.mode)this.endInputStream(session);session.mode=action.mode;await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='settings'){session.settings=browserSettingsSchema.parse({...session.settings,...action.settings});if(!session.settings.autoRecover&&session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;session.status='error';}await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='cleanup'){await this.cleanArtifacts(session);return this.state(workspaceId);}
+   if(action.kind==='fitStage'){
+    if(session.status!=='running'||session.stopping||session.devicePreset!=='custom'||this.agentBusy(session)||session.manualOps>0)return this.state(workspaceId);
+    if(Math.abs(session.width-action.width)<12&&Math.abs(session.height-action.height)<12)return this.state(workspaceId);
+    session.resizing=(async()=>{
+     await session.frameTask?.catch(()=>{});
+     await Promise.all([...session.pages.entries()].filter(([,p])=>!p.isClosed()).map(([id,p])=>applyDeviceEmulation(p,session.pageCdp.get(id)!,'custom',{width:action.width,height:action.height},true,session.browserVersion)));
+     session.deviceWidth=action.width;session.deviceHeight=action.height;session.width=action.width;session.height=action.height;
+     this.endInputStream(session);
+    })();
+    try{await session.resizing;}finally{session.resizing=undefined;}
+    await this.persist(session);return this.state(workspaceId);
+   }
    if(action.kind==='handleDialog'){if(session.mode!=='manual')throw new Error(t('serverError.takeoverDialogFirst'));return this.handleDialog(session,action.dialogId,action.accept,action.promptText);}
    if(session.mode!=='manual')throw new Error(t('serverError.takeoverFirst'));if(this.agentBusy(session))throw new Error(t('serverError.agentFinishing'));
    session.manualOps++;const generation=session.generation;

@@ -58,13 +58,23 @@ export const actionSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('key'),key:z.enum(['Enter','Tab','Escape','Backspace','Control+A','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'])}),
   z.object({kind:z.literal('mode'),mode:modeSchema}),
   z.object({kind:z.literal('viewport'),width:z.number().int().min(320).max(2560),height:z.number().int().min(320).max(1600)}),
+  // Quiet panel auto-fit: only resizes custom-viewport desktop browsers when no Agent step is running.
+  z.object({kind:z.literal('fitStage'),width:z.number().int().min(320).max(2560),height:z.number().int().min(240).max(1600)}),
   z.object({kind:z.enum(['tab','closeTab']),tabId:z.string().min(1).max(100)}),
   z.object({kind:z.literal('pin'),tabId:z.string().min(1).max(100),pinned:z.boolean()}),
   z.object({kind:z.literal('devicePreset'),preset:devicePresetSchema}),
   z.object({kind:z.literal('handleDialog'),dialogId:z.string().min(1).max(100),accept:z.boolean(),promptText:z.string().max(10000).optional()}),
   z.object({kind:z.literal('settings'),settings:browserSettingsSchema.partial()}),
-  // From Agent mode: switch to manual, let the Agent's current step finish, then navigate only if the tab and page are unchanged.
-  z.object({kind:z.literal('takeover'),then:z.discriminatedUnion('kind',[z.object({kind:z.enum(['back','forward','reload'])}),z.object({kind:z.literal('navigate'),url:z.string().min(1).max(4096)})])}),
+  // From Agent mode: switch to manual, let the Agent's current step finish, then run the interaction if the page is unchanged.
+  z.object({kind:z.literal('takeover'),then:z.discriminatedUnion('kind',[
+    z.object({kind:z.enum(['back','forward','reload'])}),
+    z.object({kind:z.literal('navigate'),url:z.string().min(1).max(4096)}),
+    z.object({kind:z.literal('click'),x:z.number().finite(),y:z.number().finite()}),
+    z.object({kind:z.literal('scroll'),deltaX:z.number().min(-3000).max(3000),deltaY:z.number().min(-3000).max(3000)}),
+    z.object({kind:z.literal('tab'),tabId:z.string().min(1).max(100)}),
+    z.object({kind:z.literal('closeTab'),tabId:z.string().min(1).max(100)}),
+    z.object({kind:z.literal('newTab'),url:z.string().min(1).max(4096).optional()}),
+  ])}),
 ]);
 export const actionRpc = defineRpc({name:'browser.action',input:z.object({workspaceId:workspaceIdSchema,action:actionSchema,target:targetSchema.optional()}),output:sessionSchema});
 export const inputKeySchema = z.enum(['Enter','Tab','Escape','Backspace','Control+A','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
