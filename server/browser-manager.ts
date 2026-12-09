@@ -3,7 +3,7 @@ import { t } from '../shared/text';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, lstat, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -53,7 +53,7 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;reload?:boolean;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;reload?:boolean;filename?:string;destRelativePath?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
 type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string;forkedFrom?:string|null};
 type LiveSession={
@@ -198,6 +198,7 @@ export class BrowserManager{
  metadataPath(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'session.json');}
  private statePath(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'state.json');}
  private artifactDir(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'artifacts');}
+ downloadsDir(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'downloads');}
  private session(workspaceId:string,allowRetired=false):LiveSession{
   safeId(workspaceId);if(this.retired.has(workspaceId)&&!allowRetired)throw new Error(t('serverError.workspaceArchived'));let session=this.sessions.get(workspaceId);
   if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],forkedFrom:null,visitedHosts:new Set(),profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
@@ -383,6 +384,14 @@ export class BrowserManager{
     if(isWrite&&session.mode!=='agent')throw new Error(t('serverError.manualWrite'));
     this.notifyAgentActivity(session);
     reply(200,await this.manageProfile(session.workspaceId,{action:profileAction,name:input.profileName,reload:typeof input.reload==='boolean'?input.reload:undefined},'agent'));
+    return;
+   }
+   if(route==='/downloads'){
+    const dlAction=typeof input.action==='string'?input.action:'list';
+    const isWrite=dlAction==='copy_to_workspace'||dlAction==='clear';
+    if(isWrite&&session.mode!=='agent')throw new Error(t('serverError.manualWrite'));
+    this.notifyAgentActivity(session);
+    reply(200,await this.manageDownloads(session.workspaceId,{action:dlAction,filename:input.filename,destRelativePath:input.destRelativePath},'agent'));
     return;
    }
    if(route==='/dialog'){
@@ -626,7 +635,7 @@ export class BrowserManager{
   const stopped=()=>this.disposed||this.retired.has(session.workspaceId)||generation!==session.generation||session.stopping||!session.desiredRunning;
   // Every directory the browser uses must be a real directory owned by the daemon user, set to 0700, before Chromium or runtime code starts.
   const directory=path.dirname(this.metadataPath(session.workspaceId)),profileDir=path.join(directory,'profile');
-  await ensurePrivateDirectory(this.runtimeRoot,t('runtime.runtimeDirectory'));await ensurePrivateDirectory(directory,t('runtime.workspaceDirectory'));await ensurePrivateDirectory(profileDir,t('runtime.profileDirectory'));await ensurePrivateDirectory(this.artifactDir(session.workspaceId),t('runtime.artifactDirectory'));
+  await ensurePrivateDirectory(this.runtimeRoot,t('runtime.runtimeDirectory'));await ensurePrivateDirectory(directory,t('runtime.workspaceDirectory'));await ensurePrivateDirectory(profileDir,t('runtime.profileDirectory'));await ensurePrivateDirectory(this.artifactDir(session.workspaceId),t('runtime.artifactDirectory'));await ensurePrivateDirectory(this.downloadsDir(session.workspaceId),t('runtime.artifactDirectory'));
   if(stopped())return;
    const hadSavedTabs=session.savedTabs.length>0;
    const savedTabs=hadSavedTabs?session.savedTabs.slice(0,session.settings.maxTabs):[{url:'about:blank',demo:true,pinned:false,active:true}];
@@ -676,6 +685,13 @@ export class BrowserManager{
    }
    if(stopped())return;
    if(activeId)session.activeId=activeId;session.status='running';session.uptimeStart=Date.now();session.epoch++;
+   const dlPage=this.activePage(session);
+   if(dlPage&&!dlPage.isClosed()){
+    try{
+     const dlCdp=session.pageCdp.get(session.activeId!)??await context.newCDPSession(dlPage);
+     await dlCdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:this.downloadsDir(session.workspaceId)});
+    }catch{}
+   }
    if(recovery){session.recoveryCount++;session.lastRecoveredAt=Date.now();}
    // A fresh control token for every start: the previous one stops working with the previous browser.
    session.token=randomBytes(32);
@@ -893,29 +909,153 @@ export class BrowserManager{
   if(!url||!/^https?:/i.test(url))return false;
   try{await page.reload({waitUntil:'domcontentloaded'});return true;}catch{return false;}
  }
+ private buildOriginRestoreScript(lsEntries:Record<string,Array<{name:string;value:string}>>,idbEntries:Record<string,unknown[]>):string{
+  return `(()=>{
+   try{
+    const origin=location.origin;
+    const lsMap=${JSON.stringify(lsEntries)};
+    const lsList=lsMap[origin];
+    if(Array.isArray(lsList)){
+     for(const item of lsList){if(localStorage.getItem(item.name)===null)localStorage.setItem(item.name,item.value);}
+    }
+    const idbMap=${JSON.stringify(idbEntries)};
+    const idbList=idbMap[origin];
+    if(Array.isArray(idbList)&&typeof indexedDB!=='undefined'){
+     for(const dbDef of idbList){
+      if(!dbDef||typeof dbDef.name!=='string')continue;
+      const version=typeof dbDef.version==='number'&&dbDef.version>=1?dbDef.version:1;
+      const stores=Array.isArray(dbDef.stores)?dbDef.stores:[];
+      const req=indexedDB.open(dbDef.name,version);
+      req.onupgradeneeded=()=>{
+       const db=req.result;
+       for(const st of stores){
+        if(!st||typeof st.name!=='string'||db.objectStoreNames.contains(st.name))continue;
+        const opts={};
+        if(st.keyPath!==undefined&&st.keyPath!==null)opts.keyPath=st.keyPath;
+        if(typeof st.autoIncrement==='boolean')opts.autoIncrement=st.autoIncrement;
+        const os=db.createObjectStore(st.name,opts);
+        if(Array.isArray(st.indexes)){
+         for(const idx of st.indexes){
+          if(!idx||typeof idx.name!=='string'||idx.keyPath===undefined)continue;
+          try{os.createIndex(idx.name,idx.keyPath,{unique:Boolean(idx.unique),multiEntry:Boolean(idx.multiEntry)});}catch{}
+         }
+        }
+       }
+      };
+      req.onsuccess=()=>{
+       const db=req.result;
+       const names=stores.map(s=>s&&s.name).filter(n=>typeof n==='string'&&db.objectStoreNames.contains(n));
+       if(!names.length){db.close();return;}
+       try{
+        const tx=db.transaction(names,'readwrite');
+        for(const st of stores){
+         if(!st||typeof st.name!=='string'||!db.objectStoreNames.contains(st.name)||!Array.isArray(st.records))continue;
+         const os=tx.objectStore(st.name);
+         for(const rec of st.records){
+          if(!rec||typeof rec!=='object')continue;
+          const val='value' in rec?rec.value:undefined;
+          if(val===undefined)continue;
+          try{
+           if(os.keyPath!==null&&os.keyPath!==undefined)os.put(val);
+           else if('key' in rec&&rec.key!==undefined)os.put(val,rec.key);
+           else os.put(val);
+          }catch{}
+         }
+        }
+        tx.oncomplete=()=>db.close();
+        tx.onerror=()=>db.close();
+       }catch{db.close();}
+      };
+     }
+    }
+   }catch{}
+  })()`;
+ }
  private async applyOriginsToContext(session:LiveSession,context:BrowserContext,origins:BrowserStorageState['origins']):Promise<void>{
   session.profileOrigins.clear();
+  const idbByOrigin:Record<string,unknown[]>={};
   for(const item of origins??[]){
-   if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage)||!item.localStorage.length)continue;
-   session.profileOrigins.set(item.origin,item.localStorage.filter(kv=>kv&&typeof kv.name==='string'&&typeof kv.value==='string'));
+   if(!item||typeof item.origin!=='string')continue;
+   if(Array.isArray(item.localStorage)&&item.localStorage.length){
+    session.profileOrigins.set(item.origin,item.localStorage.filter(kv=>kv&&typeof kv.name==='string'&&typeof kv.value==='string'));
+   }
+   if(Array.isArray(item.indexedDB)&&item.indexedDB.length){
+    idbByOrigin[item.origin]=item.indexedDB;
+   }
   }
-  if(!session.profileOrigins.size)return;
-  const mapObj=Object.fromEntries(session.profileOrigins.entries());
+  const hasLs=session.profileOrigins.size>0;
+  const hasIdb=Object.keys(idbByOrigin).length>0;
+  if(!hasLs&&!hasIdb)return;
+  const lsByOrigin=Object.fromEntries(session.profileOrigins.entries());
+  const restoreScript=this.buildOriginRestoreScript(lsByOrigin,idbByOrigin);
   if(typeof context.addInitScript==='function'){
-   const script=`(()=>{try{const entriesByOrigin=${JSON.stringify(mapObj)};const list=entriesByOrigin[location.origin];if(!Array.isArray(list))return;for(const item of list){if(localStorage.getItem(item.name)===null)localStorage.setItem(item.name,item.value);}}catch{}})()`;
-   await context.addInitScript(script).catch(()=>{});
+   await context.addInitScript(restoreScript).catch(()=>{});
   }
   for(const page of session.pages.values()){
    if(page.isClosed())continue;
    try{
     const url=page.url();
     const origin=url&&/^https?:/i.test(url)?new URL(url).origin:'';
-    const list=origin?session.profileOrigins.get(origin):undefined;
-    if(list&&list.length){
-     const evalScript=`(()=>{try{for(const it of ${JSON.stringify(list)})localStorage.setItem(it.name,it.value);}catch{}})()`;
-     await page.evaluate(evalScript).catch(()=>{});
+    if(origin&&(session.profileOrigins.has(origin)||idbByOrigin[origin])){
+     await page.evaluate(restoreScript).catch(()=>{});
     }
    }catch{}
+  }
+ }
+ async manageDownloads(workspaceId:string,input:{action:string;filename?:string;destRelativePath?:string},source:BrowserActivity['source']='manual'):Promise<Record<string,unknown>>{
+  safeId(workspaceId);
+  const session=this.session(workspaceId);
+  const dir=this.downloadsDir(workspaceId);
+  await ensurePrivateDirectory(dir,t('runtime.artifactDirectory'));
+  const action=input.action||'list';
+  const activityId=session.activity.start(source,'browser_downloads',this.activityPage(session,session.activeId));
+  try{
+   if(action==='list'){
+    const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
+    const items:Array<{filename:string;path:string;size:number;modifiedAt:number;inProgress:boolean}>=[];
+    for(const entry of entries){
+     if(!entry.isFile()||entry.isSymbolicLink())continue;
+     const full=path.join(dir,entry.name);
+     const info=await lstat(full).catch(()=>null);
+     if(!info||!info.isFile()||info.isSymbolicLink())continue;
+     items.push({filename:entry.name,path:full,size:info.size,modifiedAt:Math.round(info.mtimeMs),inProgress:/\.(?:crdownload|tmp|part)$/i.test(entry.name)});
+    }
+    items.sort((a,b)=>b.modifiedAt-a.modifiedAt);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {downloadsDir:dir,items};
+   }
+   if(action==='copy_to_workspace'){
+    const name=typeof input.filename==='string'?input.filename.trim():'';
+    if(!name||path.basename(name)!==name||name==='.'||name==='..')throw new Error('Invalid download filename.');
+    const src=path.join(dir,name);
+    const info=await lstat(src).catch(()=>null);
+    if(!info||!info.isFile()||info.isSymbolicLink())throw new Error(`Downloaded file not found: ${name}`);
+    if(/\.(?:crdownload|tmp|part)$/i.test(name))throw new Error(`Download is still in progress: ${name}`);
+    const wsDir=this.workspaceDirectories.get(workspaceId);
+    if(!wsDir||!path.isAbsolute(wsDir))throw new Error(t('bridge.workspaceMissing'));
+    const rel=(typeof input.destRelativePath==='string'&&input.destRelativePath.trim())?input.destRelativePath.trim():path.join('downloads',name);
+    if(path.isAbsolute(rel))throw new Error('Destination path must be relative to the workspace directory.');
+    const resolvedWs=path.resolve(wsDir);
+    const dest=path.resolve(resolvedWs,rel);
+    if(dest!==resolvedWs&&!dest.startsWith(`${resolvedWs}${path.sep}`))throw new Error('Destination path escapes workspace directory.');
+    await mkdir(path.dirname(dest),{recursive:true});
+    await copyFile(src,dest);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,copiedTo:dest,size:info.size};
+   }
+   if(action==='clear'){
+    const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
+    let removed=0;
+    for(const entry of entries){
+     if(entry.isFile()&&!entry.isSymbolicLink()){await unlink(path.join(dir,entry.name)).catch(()=>{});removed++;}
+    }
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,removed};
+   }
+   throw new Error(`Unsupported downloads action: ${action}`);
+  }catch(error){
+   await this.finishActivity(session,activityId,true,session.activeId);
+   throw error;
   }
  }
  private scheduleProfileSync(session:LiveSession):void{

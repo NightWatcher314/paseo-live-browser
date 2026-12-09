@@ -126,3 +126,29 @@ export const profileManageRpc = defineRpc({
     profiles: z.array(browserProfileInfoSchema).optional(),
   }),
 });
+
+export const downloadItemSchema = z.object({
+  filename: z.string(),
+  path: z.string(),
+  size: z.number().int().min(0),
+  modifiedAt: z.number(),
+  inProgress: z.boolean(),
+});
+
+export const downloadsManageRpc = defineRpc({
+  name: 'browser.downloads.manage',
+  input: z.object({
+    workspaceId: workspaceIdSchema,
+    action: z.enum(['list', 'copy_to_workspace', 'clear']).default('list'),
+    filename: z.string().max(255).optional(),
+    destRelativePath: z.string().max(512).optional(),
+  }),
+  output: z.object({
+    ok: z.boolean().optional(),
+    downloadsDir: z.string().optional(),
+    items: z.array(downloadItemSchema).optional(),
+    copiedTo: z.string().optional(),
+    size: z.number().int().min(0).optional(),
+    removed: z.number().int().min(0).optional(),
+  }),
+});

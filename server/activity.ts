@@ -12,7 +12,7 @@ const actions:Record<string,MessageId>={
  browser_snapshot:'activity.snapshot',browser_find:'activity.find',browser_wait_for:'activity.wait',browser_take_screenshot:'activity.screenshot',
  browser_console_messages:'activity.console',browser_network_requests:'activity.network',browser_evaluate:'activity.evaluate',
  browser_run_code:'activity.runCode',browser_file_upload:'activity.upload',browser_handle_dialog:'activity.handleDialog',
- browser_read_page:'activity.read',browser_diagnostics:'activity.diagnostics',browser_tabs:'activity.tabs',browser_batch:'activity.batch',browser_profile:'activity.profile',
+ browser_read_page:'activity.read',browser_diagnostics:'activity.diagnostics',browser_tabs:'activity.tabs',browser_batch:'activity.batch',browser_profile:'activity.profile',browser_downloads:'activity.downloads',
  'tabs:list':'activity.tabs','tabs:new':'activity.newTab','tabs:select':'activity.tab','tabs:close':'activity.closeTab',
 };
 export type ActivityPage={tabId:string|null;pageTitle:string;pageUrl:string};

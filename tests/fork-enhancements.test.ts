@@ -425,3 +425,118 @@ test('profile encryption at rest, diff logout sync, fork snapshot, and auto-relo
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('browser_downloads manages workspace downloads safely and IndexedDB restores across workspaces', async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'sb-v3-dl-idb-'));
+  const workDir = await mkdtemp(path.join(tmpdir(), 'sb-v3-work-'));
+  const site = createServer((req, res) => {
+    if (req.url === '/write-idb') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><title>WriteIDB</title><script>
+        const r = indexedDB.open('auth_db', 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore('tokens', { keyPath: 'id' }); };
+        r.onsuccess = () => {
+          const db = r.result;
+          const tx = db.transaction('tokens', 'readwrite');
+          tx.objectStore('tokens').put({ id: 'main', token: 'idb_secret_42' });
+          tx.oncomplete = () => { document.title = 'IDB_WRITTEN'; db.close(); };
+        };
+      </script>`);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>ReadIDB</title><pre id="out">PENDING</pre><script>
+      setTimeout(() => {
+        const r = indexedDB.open('auth_db', 1);
+        r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('tokens')) r.result.createObjectStore('tokens', { keyPath: 'id' }); };
+        r.onsuccess = () => {
+          const db = r.result;
+          const tx = db.transaction('tokens', 'readonly');
+          const g = tx.objectStore('tokens').get('main');
+          g.onsuccess = () => { document.getElementById('out').textContent = g.result ? g.result.token : 'EMPTY'; db.close(); };
+        };
+      }, 150);
+    </script>`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const addr = site.address();
+  assert(addr && typeof addr !== 'string');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  try {
+    // 1. Test browser_downloads list / copy_to_workspace / traversal guard / clear
+    manager.setWorkspaceDirectory('dl-ws', workDir);
+    await manager.start('dl-ws');
+    const dlDir = manager.downloadsDir('dl-ws');
+    await writeFile(path.join(dlDir, 'report.csv'), 'col1,col2\n1,2\n');
+    const listed = await manager.manageDownloads('dl-ws', { action: 'list' }, 'agent');
+    assert.equal((listed.items as any[]).length, 1);
+    assert.equal((listed.items as any[])[0].filename, 'report.csv');
+
+    const copied = await manager.manageDownloads('dl-ws', { action: 'copy_to_workspace', filename: 'report.csv' }, 'agent');
+    assert.equal(copied.ok, true);
+    assert.equal(await readFile(path.join(workDir, 'downloads', 'report.csv'), 'utf8'), 'col1,col2\n1,2\n');
+
+    await assert.rejects(() => manager.manageDownloads('dl-ws', { action: 'copy_to_workspace', filename: 'report.csv', destRelativePath: '../../escape.csv' }, 'agent'));
+    const cleared = await manager.manageDownloads('dl-ws', { action: 'clear' }, 'agent');
+    assert.equal(cleared.removed, 1);
+
+    // 2. Test IndexedDB capture on ws-idb-a and replay restore on ws-idb-b
+    await manager.start('ws-idb-a');
+    await manager.action('ws-idb-a', { kind: 'navigate', url: `${baseUrl}/write-idb` });
+    await new Promise((r) => setTimeout(r, 250));
+    await manager.action('ws-idb-a', { kind: 'mode', mode: 'agent' });
+
+    await manager.start('ws-idb-b');
+    await manager.action('ws-idb-b', { kind: 'navigate', url: `${baseUrl}/read-idb` });
+    await new Promise((r) => setTimeout(r, 400));
+    const readOut = await manager.read('ws-idb-b', { mode: 'visible', maxChars: 1000 });
+    assert.match(readOut.content, /idb_secret_42/);
+  } finally {
+    await manager.close();
+    site.closeAllConnections();
+    await new Promise<void>((resolve) => site.close(() => resolve()));
+    await rm(dataRoot, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('browser_snapshot supports interactiveOnly and filter options in bridge', async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'sb-v3-snap-'));
+  const workDir = await mkdtemp(path.join(tmpdir(), 'sb-v3-snap-work-'));
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>Admin</title><div><div><span>Noise paragraph 1</span><span>Noise paragraph 2</span></div><button>Publish Release</button><button>Cancel Draft</button></div>');
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const addr = site.address();
+  assert(addr && typeof addr !== 'string');
+  const url = `http://127.0.0.1:${addr.port}/`;
+  try {
+    manager.setWorkspaceDirectory('snap-ws', workDir);
+    await manager.start('snap-ws');
+    await manager.action('snap-ws', { kind: 'navigate', url });
+    await manager.action('snap-ws', { kind: 'mode', mode: 'agent' });
+    const bridge = connectBridge(manager.bridgePath, [manager.metadataPath('snap-ws')]);
+    try {
+      await bridge.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      bridge.notify('notifications/initialized', {});
+      const filtered = await bridge.request('tools/call', { name: 'browser_snapshot', arguments: { interactiveOnly: true, filter: 'Publish' } });
+      const textOut = filtered.content?.[0]?.text ?? '';
+      assert.match(textOut, /filtered snapshot:/);
+      assert.match(textOut, /Publish Release/);
+      assert.doesNotMatch(textOut, /Cancel Draft/);
+      assert.doesNotMatch(textOut, /Noise paragraph/);
+    } finally {
+      await bridge.close();
+    }
+  } finally {
+    await manager.close();
+    site.closeAllConnections();
+    await new Promise<void>((resolve) => site.close(() => resolve()));
+    await rm(dataRoot, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true });
+  }
+});

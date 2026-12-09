@@ -742,6 +742,7 @@
     "tabs": "View tab list",
     "batch": "Run batch actions",
     "profile": "Manage browser profile",
+    "downloads": "Manage downloads",
     "operation": "Browser operation"
   },
   "reading": {
@@ -787,7 +788,8 @@
     "selectionFailed": "Could not select the shared browser's target tab: {error}",
     "batchInvalid": "browser_batch requires a non-empty steps array (1 to 30 steps) with object arguments.",
     "batchUnsupportedTool": "browser_batch does not support step tool {name}.",
-    "profileFailed": "Browser profile operation failed."
+    "profileFailed": "Browser profile operation failed.",
+    "downloadsFailed": "Browser downloads operation failed."
   },
   "runtimeSettings": {
     "description": "Configure main-agent auto-attachment, browser engine, CJK fonts, and shared login state reuse.",

@@ -99,7 +99,7 @@ test('only the allowlisted Playwright MCP tools are listed and callable', {timeo
   const {request,call,controls,forwarded}=await fixture(t);
   await request('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'test',version:'1'}});
   const listed=((await request('tools/list')).result.tools as {name:string}[]).map(tool=>tool.name);
-  assert.deepEqual(listed,['browser_click','browser_file_upload','browser_drop','browser_navigate','browser_network_request','browser_tabs','browser_read_page','browser_diagnostics','browser_profile','browser_batch']);
+  assert.deepEqual(listed,['browser_click','browser_file_upload','browser_drop','browser_navigate','browser_network_request','browser_tabs','browser_read_page','browser_diagnostics','browser_profile','browser_downloads','browser_batch']);
   for(const name of ['browser_pdf_save','browser_mouse_click_xy','browser_run_code_unsafe','browser_close','browser_install']){
     const result=await call(name,{});
     assert.equal(result.isError,true,name);
