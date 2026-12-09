@@ -3,13 +3,14 @@ import { t } from '../shared/text';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, lstat, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { BrowserConnection as Browser, BrowserContext, BrowserPage as Page, BrowserCDPSession, BrowserDialog as PageDialog, BrowserFrame } from './browser-types';
+import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, BrowserPage as Page, BrowserCDPSession, BrowserDialog as PageDialog, BrowserFrame, BrowserStorageState } from './browser-types';
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
+import type { BrowserEngine, ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
 import { demoHtml, demoRefreshScript } from './demo';
 import { maintainArtifacts } from './artifacts';
@@ -21,7 +22,7 @@ import { STALE_CONFIRMATION, assertManualTarget, needsManualTarget } from './man
 import { captureBrowserFrame, frameScale, type FrameLimits } from './frame';
 import { contentRevision, sessionRevision } from './revision';
 import { fitPageWidth } from './page-fit';
-import { browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, headlessShellExecutable, missingChromium, missingRuntime, type SandboxMode } from './runtime';
+import { browserEngineFromEnv, browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, fullChromiumExecutables, headlessShellExecutable, isHeadlessShellPath, missingChromium, missingRuntime, systemChromeCandidates, type SandboxMode } from './runtime';
 import { BUDGETS, withTimeout, type Budgets } from './budgets';
 import { normalizeNavigationUrl, restorableUrl, withoutCredentials } from './navigation';
 import { ensurePrivateDirectory, readPrivateJson } from './private-files';
@@ -52,7 +53,7 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
 type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null};
 type LiveSession={
@@ -76,7 +77,7 @@ type LiveSession={
  persistTimer?:ReturnType<typeof setTimeout>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
-export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
+export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
 const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:35,cache:180},balanced:{quality:55,cache:450},sharp:{quality:80,cache:900}};
@@ -107,11 +108,11 @@ const MANUAL_READ=()=>t('serverError.manualRead');
 const sandboxFailure=(log:string)=>/No usable sandbox/i.test(log)?t('runtime.sandboxUnavailable'):/Running as root/i.test(log)?t('runtime.sandboxRoot'):t('runtime.sandboxStartFailed');
 
 export class BrowserManager{
- readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;
+ readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly gatePath:string;readonly sharedStatePath:string;
  private stopText:()=>void;
- private sessions=new Map<string,LiveSession>();private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;
+ private sessions=new Map<string,LiveSession>();private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;private bootstrapToken:Buffer=randomBytes(32);
  private retired=new Set<string>();private retiring=new Map<string,Promise<void>>();
- private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;
+ private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;private engine:BrowserEngine;private profileMode:ProfileMode;
  private maintenanceTimer?:ReturnType<typeof setInterval>;private restoring?:Promise<void>;
  private readonly budgets:Budgets;private readonly now:()=>number;private readonly powershell:PowerShell;
  /** Workspace directories from the daemon, for session.json: the bridge confines file uploads to them. */
@@ -124,9 +125,17 @@ export class BrowserManager{
   this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});void this.refreshDemoText(session);}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
   this.dataRoot=options.dataRoot??(process.env.PASEO_SERVER_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
+  this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');
   this.executableOverride=options.executablePath??process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
+  this.profileMode=options.profileMode??'isolated';
   this.budgets={...BUDGETS,...options.budgets};this.now=options.now??Date.now;this.powershell=options.powershell??powershell;
  }
+ setRuntimeConfig(config:{engine?:BrowserEngine;profileMode?:ProfileMode}):void{
+  if(config.engine)this.engine=config.engine;
+  if(config.profileMode)this.profileMode=config.profileMode;
+ }
+ async prepareBridge():Promise<void>{await this.ensureGate();}
  /** A language change updates plugin-owned demo labels in place, leaving website and user content alone. */
  private async refreshDemoText(session:LiveSession):Promise<void>{
   for(const [id,page] of session.pages){
@@ -209,8 +218,22 @@ export class BrowserManager{
   }
   return this.runtime;
  }
- private async executable():Promise<string>{
-  if(this.executableOverride){try{await access(this.executableOverride);}catch{throw new Error(t('runtime.executableMissing'));}return this.executableOverride;}
+ private async findSystemChrome():Promise<string|null>{
+  for(const candidate of systemChromeCandidates())try{await access(candidate);return candidate;}catch{}
+  return null;
+ }
+ private async findPlaywrightFullChromium():Promise<string|null>{
+  const defaultCaches=[path.join(homedir(),'.cache/ms-playwright')];
+  if(process.platform==='win32'&&process.env.LOCALAPPDATA)defaultCaches.unshift(path.join(process.env.LOCALAPPDATA,'ms-playwright'));
+  const relatives=fullChromiumExecutables();
+  if(!relatives.length)return null;
+  for(const cache of process.env.PLAYWRIGHT_BROWSERS_PATH?[process.env.PLAYWRIGHT_BROWSERS_PATH]:defaultCaches){
+   const builds=(await readdir(cache).catch(()=>[])).filter(item=>/^chromium-\d+$/.test(item)).sort((a,b)=>Number(b.split('-').at(-1))-Number(a.split('-').at(-1)));
+   for(const build of builds)for(const rel of relatives){const file=path.join(cache,build,rel);try{await access(file);return file;}catch{}}
+  }
+  return null;
+ }
+ private async findHeadlessShell():Promise<string|null>{
   const defaultCaches=[path.join(homedir(),'.cache/ms-playwright')];
   if(process.platform==='win32'&&process.env.LOCALAPPDATA)defaultCaches.unshift(path.join(process.env.LOCALAPPDATA,'ms-playwright'));
   const shell=headlessShellExecutable();
@@ -218,8 +241,24 @@ export class BrowserManager{
    const builds=(await readdir(cache).catch(()=>[])).filter(item=>/^chromium_headless_shell-\d+$/.test(item)).sort((a,b)=>Number(b.split('-').at(-1))-Number(a.split('-').at(-1)));
    for(const build of builds){const file=path.join(cache,build,shell);try{await access(file);return file;}catch{}}
   }
-  const file=this.playwright().chromium.executablePath();try{await access(file);}catch{throw new Error(missingChromium());}return file;
+  return null;
  }
+ private async resolveExecutable():Promise<{path:string;headlessNew:boolean}>{
+  if(this.executableOverride){try{await access(this.executableOverride);}catch{throw new Error(t('runtime.executableMissing'));}return {path:this.executableOverride,headlessNew:!isHeadlessShellPath(this.executableOverride)};}
+  if(this.engine==='system-chrome'){
+   const chrome=await this.findSystemChrome();if(chrome)return {path:chrome,headlessNew:true};
+   const full=await this.findPlaywrightFullChromium();if(full)return {path:full,headlessNew:true};
+   const shell=await this.findHeadlessShell();if(shell)return {path:shell,headlessNew:false};
+  }else if(this.engine==='full-chromium'){
+   const full=await this.findPlaywrightFullChromium();if(full)return {path:full,headlessNew:true};
+   const chrome=await this.findSystemChrome();if(chrome)return {path:chrome,headlessNew:true};
+   const shell=await this.findHeadlessShell();if(shell)return {path:shell,headlessNew:false};
+  }else{
+   const shell=await this.findHeadlessShell();if(shell)return {path:shell,headlessNew:false};
+  }
+  const file=this.playwright().chromium.executablePath();try{await access(file);}catch{throw new Error(missingChromium());}return {path:file,headlessNew:!isHeadlessShellPath(file)};
+ }
+ private async executable():Promise<string>{return (await this.resolveExecutable()).path;}
  private async atomicPrivate(file:string,content:string):Promise<void>{const directory=path.dirname(file);await ensurePrivateDirectory(directory,directory===this.dataRoot?t('runtime.dataDirectory'):t('runtime.workspaceDirectory'));const tmp=`${file}.${randomUUID()}.tmp`;await writeFile(tmp,content,{mode:0o600});await rename(tmp,file);await chmod(file,0o600);}
  /** session.json: everything the Agent bridge needs, with a token that only works for this workspace's browser. */
  private async writeMetadata(session:LiveSession):Promise<void>{
@@ -233,6 +272,7 @@ export class BrowserManager{
    const server=createServer((request,response)=>{void this.handleControl(request,response);});this.gate=server;
    await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});});
    const address=server.address();if(!address||typeof address==='string')throw new Error(t('serverError.controlStartFailed'));this.gateEndpoint=`http://127.0.0.1:${address.port}`;
+   await this.atomicPrivate(this.gatePath,JSON.stringify({version:1,endpoint:this.gateEndpoint,token:this.bootstrapToken.toString('hex'),pid:process.pid})+'\n');
    this.maintenanceTimer=setInterval(()=>{for(const session of this.sessions.values())void this.cleanArtifacts(session).catch(()=>{});},5*60_000);this.maintenanceTimer.unref?.();
   })();try{await this.gateStarting;}finally{this.gateStarting=undefined;}
  }
@@ -263,11 +303,23 @@ export class BrowserManager{
   for(const session of this.sessions.values())if(session.token&&timingSafeEqual(session.token,given))found=session;
   return found;
  }
+ private isBootstrapToken(header:string|undefined):boolean{
+  const match=/^Bearer ([0-9a-f]{64})$/.exec(header??'');if(!match)return false;
+  return timingSafeEqual(this.bootstrapToken,Buffer.from(match[1],'hex'));
+ }
  /** Server work behind one control request ends before the bridge stops waiting, so the bridge always gets an answer. */
  private serverWork<T>(operation:Promise<T>):Promise<T>{return withTimeout(operation,this.budgets.controlServerMs,()=>{throw new Error(t('serverError.unresponsive'));});}
  private async handleControl(request:IncomingMessage,response:ServerResponse):Promise<void>{
   const reply=(status:number,value:unknown)=>{if(response.destroyed)return;response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});response.end(JSON.stringify(value));};
   try{
+   if(request.method==='POST'&&request.url==='/ensure'){
+    if(!this.isBootstrapToken(request.headers.authorization)){reply(401,{error:t('serverError.unauthorized')});return;}
+    let body='';for await(const chunk of request){body+=chunk.toString();if(body.length>32768){reply(413,{error:t('serverError.requestTooLarge')});return;}}
+    const input=JSON.parse(body) as ControlInput;
+    const workspaceId=safeId(String(input.workspaceId??''));
+    if(typeof input.workspaceDirectory==='string'&&path.isAbsolute(input.workspaceDirectory))this.setWorkspaceDirectory(workspaceId,input.workspaceDirectory);
+    reply(200,await this.ensureStartedForAgent(workspaceId));return;
+   }
    const session=request.method==='POST'?this.sessionForToken(request.headers.authorization):undefined;
    if(!session){reply(401,{error:t('serverError.unauthorized')});return;}
    let body='';for await(const chunk of request){body+=chunk.toString();if(body.length>32768){reply(413,{error:t('serverError.requestTooLarge')});return;}}
@@ -325,9 +377,11 @@ export class BrowserManager{
     const lease=input.leaseId?session.leases.get(input.leaseId):undefined;if(!lease||lease.owner!==input.owner)throw new Error(t('serverError.leaseExpired'));
     if(lease.write&&session.mode!=='agent')throw new Error(t('serverError.manualStoppedWrite'));
     if(lease.sensitive&&session.mode!=='agent')throw new Error(MANUAL_READ());
+    if(input.url!==undefined&&typeof input.url!=='string')throw new Error(t('navigation.invalidAddress'));
+    const url=input.url!==undefined?normalizeNavigationUrl(input.url):undefined;
     const view=await this.serverWork(this.leaseView(session,lease));
     // Validation comes right before each Playwright MCP call, so it renews the lease for that call.
-    lease.expiresAt=this.now()+this.budgets.leaseTtlMs;reply(200,view);return;
+    lease.expiresAt=this.now()+this.budgets.leaseTtlMs;reply(200,{...view,...(url?{url}:{})});return;
    }
    if(route==='/tabs'){
     const lease=input.leaseId?session.leases.get(input.leaseId):undefined;if(!lease||lease.owner!==input.owner)throw new Error(t('serverError.leaseExpired'));
@@ -522,7 +576,7 @@ export class BrowserManager{
   const savedTabs=session.savedTabs.length?session.savedTabs.slice(0,session.settings.maxTabs):[{url:'about:blank',demo:true,pinned:false,active:true}];
   const exists=(file:string)=>access(file).then(()=>true,()=>false),libDirectory=path.join(this.runtimeRoot,'lib'),fontsConf=path.join(this.runtimeRoot,'fonts.conf');
   const environment=chromiumEnvironment(process.env,{libDirectory:await exists(libDirectory)?libDirectory:undefined,fontsConf:await exists(fontsConf)?fontsConf:undefined});
-  const proxy=browserProxy(),mode=browserSandboxMode(),executable=await this.executable(),activePortFile=path.join(profileDir,'DevToolsActivePort');
+  const proxy=browserProxy(),mode=browserSandboxMode(),resolved=await this.resolveExecutable(),executable=resolved.path,activePortFile=path.join(profileDir,'DevToolsActivePort');
   if(stopped())return;
   // Automatic mode tries Chromium's sandbox first and, if Chromium exits before it starts listening, starts it once more without.
   const attempts=mode==='on'?[true]:mode==='off'||this.sandboxUnavailable?[false]:[true,false];
@@ -531,7 +585,7 @@ export class BrowserManager{
    let launched:{child:ChildProcess;port:number;browserPath:string}|undefined,sandboxed=false,fallbackReason:string|undefined;
    for(const [index,sandbox] of attempts.entries()){
     if(stopped())return;
-    try{launched=await this.launchChromium(session,generation,{executable,args:chromiumArguments({profileDir,width:session.width,height:session.height,proxy,sandbox}),environment,activePortFile},spawned);sandboxed=sandbox;break;}
+    try{launched=await this.launchChromium(session,generation,{executable,args:chromiumArguments({profileDir,width:session.width,height:session.height,proxy,sandbox,headlessNew:resolved.headlessNew}),environment,activePortFile},spawned);sandboxed=sandbox;break;}
     catch(error){
      const failure=error as Error&{exitedEarly?:boolean;startupLog?:string};
      if(!(sandbox&&mode==='auto'&&failure.exitedEarly&&index<attempts.length-1))throw error;
@@ -546,6 +600,7 @@ export class BrowserManager{
    // Connect over the WebSocket from DevToolsActivePort: given the http:// endpoint, Playwright fetches /json/version through
    // http_proxy unless no_proxy lists 127.0.0.1, and with NODE_USE_ENV_PROXY=1 Node rejects that request outright.
    const browser=await this.playwright().chromium.connectOverCDP(`ws://127.0.0.1:${launched.port}${launched.browserPath}`,{timeout:15000});if(stopped()){await withTimeout(browser.close().catch(()=>{}),3000,()=>undefined);return;}session.browser=browser;session.browserVersion=typeof browser.version==='function'?browser.version():'';const context=browser.contexts()[0];if(!context)throw new Error(t('runtime.persistentSessionMissing'));session.context=context;context.setDefaultTimeout(15000);context.setDefaultNavigationTimeout(30000);
+   await this.seedSharedStateIfNeeded(session.workspaceId,context).catch(()=>{});
    // Another CDP client (Playwright MCP in agent mode) can let a popup run before this connection has attached to it. Playwright
    // may then handle the popup's immediate dialog before there is a listener for the page (trackPage's) and dismiss it for lack
    // of one; this listener keeps it open. trackPage records it, or the dialog watch does while Playwright has not reported the
@@ -609,6 +664,100 @@ export class BrowserManager{
   if(session.starting)await session.starting;
   else if(session.status!=='running'){session.recoveryAttempts=[];session.starting=(async()=>{if(session.child)await this.stopSession(session,true);try{await this.boot(session);}catch(error){session.status='error';session.error=safeFailure(error);await this.persist(session);throw error;}})();try{await session.starting;}finally{session.starting=undefined;}}
   requireActive();await this.persist(session);return this.state(workspaceId);
+ }
+ /** Lazy-starts a workspace browser on demand from an attached main Agent without overriding an already-running manual session. */
+ async ensureStartedForAgent(workspaceId:string):Promise<{ok:true;workspaceId:string;mode:BrowserSession['mode'];metadataPath:string}>{
+  if(this.disposed)throw new Error(t('serverError.pluginClosing'));
+  if(this.retired.has(workspaceId))throw new Error(t('serverError.workspaceArchived'));
+  const session=this.session(workspaceId);await this.load(session);
+  const wasIdle=session.status==='idle'&&!session.starting;
+  if(session.status!=='running')await this.start(workspaceId);
+  if(wasIdle&&session.status==='running'&&session.mode!=='agent'){session.mode='agent';this.endInputStream(session);await this.persist(session);}
+  return {ok:true,workspaceId,mode:session.mode,metadataPath:this.metadataPath(workspaceId)};
+ }
+ private sanitizeCookies(raw:unknown):BrowserCookie[]{
+  if(!Array.isArray(raw))return [];
+  const cookies:BrowserCookie[]=[];
+  for(const item of raw){
+   if(!item||typeof item!=='object')continue;
+   const c=item as Record<string,unknown>;
+   if(typeof c.name!=='string'||typeof c.value!=='string'||typeof c.domain!=='string'||typeof c.path!=='string')continue;
+   const cookie:BrowserCookie={name:c.name,value:c.value,domain:c.domain,path:c.path};
+   if(typeof c.expires==='number'&&Number.isFinite(c.expires))cookie.expires=c.expires;
+   if(typeof c.httpOnly==='boolean')cookie.httpOnly=c.httpOnly;
+   if(typeof c.secure==='boolean')cookie.secure=c.secure;
+   if(c.sameSite==='Strict'||c.sameSite==='Lax'||c.sameSite==='None')cookie.sameSite=c.sameSite;
+   cookies.push(cookie);
+  }
+  return cookies;
+ }
+ private async readStorageStateFile(file:string):Promise<BrowserStorageState>{
+  const data=await readPrivateJson(file,5*1024*1024) as Partial<BrowserStorageState>;
+  const cookies=this.sanitizeCookies(data.cookies);
+  const origins=Array.isArray(data.origins)?data.origins.filter(item=>item&&typeof item==='object'&&typeof item.origin==='string'&&Array.isArray(item.localStorage)):[];
+  return {cookies,origins};
+ }
+ private async seedSharedStateIfNeeded(workspaceId:string,context:BrowserContext):Promise<void>{
+  if(typeof context.addCookies!=='function')return;
+  const workspaceDir=path.dirname(this.metadataPath(workspaceId));
+  const pendingFile=path.join(workspaceDir,'pending-storage-state.json');
+  const seededMarker=path.join(workspaceDir,'.shared-state-seeded');
+  const hasPending=await access(pendingFile).then(()=>true,()=>false);
+  if(hasPending){
+   const state=await this.readStorageStateFile(pendingFile);
+   if(state.cookies.length)await context.addCookies(state.cookies);
+   await unlink(pendingFile).catch(()=>{});
+   await this.atomicPrivate(seededMarker,`${Date.now()}\n`).catch(()=>{});
+   return;
+  }
+  if(this.profileMode!=='shared')return;
+  if(await access(seededMarker).then(()=>true,()=>false))return;
+  if(!await access(this.sharedStatePath).then(()=>true,()=>false))return;
+  const state=await this.readStorageStateFile(this.sharedStatePath);
+  if(state.cookies.length)await context.addCookies(state.cookies);
+  await this.atomicPrivate(seededMarker,`${Date.now()}\n`).catch(()=>{});
+ }
+ async saveSharedState(workspaceId:string):Promise<{path:string;cookieCount:number;originCount:number}>{
+  safeId(workspaceId);
+  const session=this.session(workspaceId);
+  if(session.status!=='running'||!session.context||typeof session.context.storageState!=='function')throw new Error(t('serverError.startFirst'));
+  const state=await session.context.storageState();
+  const payload:BrowserStorageState={cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]};
+  await this.atomicPrivate(this.sharedStatePath,JSON.stringify(payload)+'\n');
+  return {path:this.sharedStatePath,cookieCount:payload.cookies.length,originCount:payload.origins?.length??0};
+ }
+ async applySharedState(workspaceId:string,sourcePath?:string):Promise<{importedCookies:number;importedOrigins:number}>{
+  safeId(workspaceId);
+  let targetFile=this.sharedStatePath;
+  if(sourcePath&&sourcePath.trim()){
+   const trimmed=sourcePath.trim();
+   const expanded=trimmed.startsWith('~/')?path.join(homedir(),trimmed.slice(2)):trimmed;
+   if(!path.isAbsolute(expanded))throw new Error(t('serverError.workspacePathRelative'));
+   targetFile=path.resolve(expanded);
+  }
+  const state=await this.readStorageStateFile(targetFile);
+  const session=this.session(workspaceId);
+  if(session.status==='running'&&session.context&&typeof session.context.addCookies==='function'){
+   if(state.cookies.length)await session.context.addCookies(state.cookies);
+  }else{
+   const pendingFile=path.join(path.dirname(this.metadataPath(workspaceId)),'pending-storage-state.json');
+   await this.atomicPrivate(pendingFile,JSON.stringify(state)+'\n');
+  }
+  return {importedCookies:state.cookies.length,importedOrigins:state.origins?.length??0};
+ }
+ async sharedStateStatus():Promise<{exists:boolean;path:string;updatedAt:number|null;cookieCount:number;originCount:number;engine:BrowserEngine;profileMode:ProfileMode;systemChromePath:string|null;fontsConfPath:string;hasFontsConf:boolean;runningWorkspaces:{id:string;label:string}[]}>{
+  const fontsConfPath=path.join(this.runtimeRoot,'fonts.conf');
+  const [hasFontsConf,systemChromePath]=await Promise.all([access(fontsConfPath).then(()=>true,()=>false),this.findSystemChrome()]);
+  let exists=false,updatedAt:number|null=null,cookieCount=0,originCount=0;
+  try{
+   const info=await stat(this.sharedStatePath);
+   if(info.isFile()){
+    const state=await this.readStorageStateFile(this.sharedStatePath);
+    exists=true;updatedAt=Math.round(info.mtimeMs);cookieCount=state.cookies.length;originCount=state.origins?.length??0;
+   }
+  }catch{}
+  const runningWorkspaces=[...this.sessions.values()].filter(item=>item.status==='running'&&!item.stopping).map(item=>({id:item.workspaceId,label:this.workspaceLabels.get(item.workspaceId)??item.label??item.workspaceId}));
+  return {exists,path:this.sharedStatePath,updatedAt,cookieCount,originCount,engine:this.engine,profileMode:this.profileMode,systemChromePath,fontsConfPath,hasFontsConf,runningWorkspaces};
  }
  private async refreshDocumentRevision(session:LiveSession,page:Page):Promise<void>{
   const tabId=this.pageId(session,page),info=tabId?session.pageState.get(tabId):undefined,cdp=tabId?session.pageCdp.get(tabId):undefined;if(!info||!cdp)return;
@@ -863,6 +1012,8 @@ export class BrowserManager{
    try{cdp=await session.context.newCDPSession(page);await Promise.race([cdp.send('Target.getTargetInfo'),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('CDP timeout')),5000);})]);cdpOk=true;}catch{}finally{if(timer)clearTimeout(timer);await cdp?.detach().catch(()=>{});}
   }
   checks.push({name:t('diagnostics.browserCdp'),status:cdpOk?'ok':'error',detail:cdpOk?t('diagnostics.cdpReady'):t('diagnostics.cdpNotReady')});
+  const engineResolved=await this.resolveExecutable().catch(()=>null);
+  checks.push({name:t('diagnostics.engine'),status:engineResolved?'ok':'warning',detail:t('diagnostics.engineSummary',{engine:this.engine,executable:engineResolved?path.basename(engineResolved.path):'-',headless:engineResolved?.headlessNew?'--headless=new':'--headless',profileMode:this.profileMode})});
   checks.push(this.sandboxCheck(session));
   const profile=path.join(path.dirname(this.metadataPath(workspaceId)),'profile');const writable=await access(profile,constants.W_OK).then(()=>true,()=>false);checks.push({name:t('diagnostics.profile'),status:writable?'ok':'warning',detail:writable?t('diagnostics.profileWritable'):t('diagnostics.profileNotWritable')});
   // Optional runtime extras: lib/ joins LD_LIBRARY_PATH and fonts.conf becomes FONTCONFIG_FILE; otherwise the system's own are used.
@@ -1024,5 +1175,5 @@ export class BrowserManager{
   if(!(await this.listOrphans(validWorkspaceIds)).some(item=>item.workspaceId===workspaceId))return;
   await this.retireWorkspace(workspaceId);
  }
- async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);await Promise.allSettled([...this.sessions.values()].map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));if(this.gate)await new Promise<void>(resolve=>{this.gate!.close(()=>resolve());this.gate!.closeAllConnections();});this.gate=undefined;this.gateEndpoint=undefined;}
+ async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);await Promise.allSettled([...this.sessions.values()].map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));if(this.gate)await new Promise<void>(resolve=>{this.gate!.close(()=>resolve());this.gate!.closeAllConnections();});this.gate=undefined;this.gateEndpoint=undefined;await unlink(this.gatePath).catch(()=>{});}
 }

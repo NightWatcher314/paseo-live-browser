@@ -35,6 +35,24 @@ export interface BrowserPage {
   mouse:{click(x:number,y:number):Promise<void>;wheel(deltaX:number,deltaY:number):Promise<void>};
   keyboard:{insertText(text:string):Promise<void>;press(key:string):Promise<void>};
 }
+export interface BrowserCookie {
+  name:string;
+  value:string;
+  domain:string;
+  path:string;
+  expires?:number;
+  httpOnly?:boolean;
+  secure?:boolean;
+  sameSite?:'Strict'|'Lax'|'None';
+}
+export interface BrowserStorageOrigin {
+  origin:string;
+  localStorage:Array<{name:string;value:string}>;
+}
+export interface BrowserStorageState {
+  cookies:BrowserCookie[];
+  origins?:BrowserStorageOrigin[];
+}
 export interface BrowserContext {
   pages():BrowserPage[];
   newPage():Promise<BrowserPage>;
@@ -42,6 +60,8 @@ export interface BrowserContext {
   newCDPSession(page:BrowserPage|BrowserFrame):Promise<BrowserCDPSession>;
   setDefaultTimeout(timeout:number):void;
   setDefaultNavigationTimeout(timeout:number):void;
+  storageState?():Promise<BrowserStorageState>;
+  addCookies?(cookies:BrowserCookie[]):Promise<void>;
   on(event:'page',listener:(page:BrowserPage)=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
 }

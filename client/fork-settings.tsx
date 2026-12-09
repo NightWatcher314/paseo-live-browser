@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
+import { useRpc, useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
+import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from '@getpaseo/plugin/client/ui';
+import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type BrowserEngine, type ProfileMode, type RuntimeSettingsValues } from '../shared/fork-settings';
+import { t } from '../shared/text';
+import { useI18n, type ClientI18n } from './i18n-client';
+
+type StatusData = {
+  exists: boolean;
+  path: string;
+  updatedAt: number | null;
+  cookieCount: number;
+  originCount: number;
+  engine: BrowserEngine;
+  profileMode: ProfileMode;
+  systemChromePath: string | null;
+  fontsConfPath: string;
+  hasFontsConf: boolean;
+  runningWorkspaces: Array<{ id: string; label: string }>;
+};
+
+export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProps & { i18n: ClientI18n }) {
+  useI18n();
+  const settings = useSettings(runtimeSettings);
+  const fetchStatus = useRpc(storageStateStatusRpc);
+  const saveState = useRpc(saveSharedStateRpc);
+  const applyState = useRpc(applySharedStateRpc);
+  const [status, setStatus] = useState<StatusData | null>(null);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<string>('');
+  const [importPath, setImportPath] = useState<string>('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reloadStatus = () => {
+    void fetchStatus({}).then((data) => {
+      setStatus(data);
+      if (!selectedWorkspace && data.runningWorkspaces.length > 0) setSelectedWorkspace(data.runningWorkspaces[0].id);
+    }, () => {});
+  };
+
+  useEffect(() => {
+    void i18n.ready();
+    reloadStatus();
+  }, [i18n]);
+
+  const values: RuntimeSettingsValues = settings.status === 'ready' ? { ...DEFAULT_RUNTIME_SETTINGS, ...settings.values } : DEFAULT_RUNTIME_SETTINGS;
+
+  const update = async (patch: Partial<RuntimeSettingsValues>) => {
+    if (settings.status !== 'ready') return;
+    setFeedback(null);
+    const ok = await settings.save({ ...values, ...patch }, settings.revision);
+    if (!ok) setFeedback(settings.saveError ?? t('runtimeSettings.saveFailed'));
+    else reloadStatus();
+  };
+
+  const handleSave = async () => {
+    if (!selectedWorkspace) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await saveState({ workspaceId: selectedWorkspace });
+      setFeedback(t('runtimeSettings.savedSummary', { cookies: result.cookieCount, origins: result.originCount }));
+      reloadStatus();
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApply = async () => {
+    if (!selectedWorkspace) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await applyState({ workspaceId: selectedWorkspace, ...(importPath.trim() ? { sourcePath: importPath.trim() } : {}) });
+      setFeedback(t('runtimeSettings.appliedSummary', { cookies: result.importedCookies }));
+      reloadStatus();
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const engineOptions: Array<{ value: BrowserEngine; label: string }> = [
+    { value: 'system-chrome', label: t('runtimeSettings.engineSystemChrome') },
+    { value: 'full-chromium', label: t('runtimeSettings.engineFullChromium') },
+    { value: 'headless-shell', label: t('runtimeSettings.engineHeadlessShell') },
+  ];
+  const profileOptions: Array<{ value: ProfileMode; label: string }> = [
+    { value: 'isolated', label: t('runtimeSettings.profileIsolated') },
+    { value: 'shared', label: t('runtimeSettings.profileShared') },
+  ];
+  const workspaceOptions = (status?.runningWorkspaces ?? []).map((ws) => ({ value: ws.id, label: ws.label }));
+
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: layout.compact ? 16 : 24 }}>
+      <View style={{ gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+        <View style={{ gap: 4 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 24, fontWeight: '600' }}>{t('boot.runtimeSettingsTitle')}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{t('runtimeSettings.description')}</Text>
+        </View>
+
+        <SettingsSection title={t('runtimeSettings.agentSection')}>
+          <SettingsCard>
+            <SettingsSwitch
+              label={t('runtimeSettings.attachMainAgent')}
+              hint={t('runtimeSettings.attachMainAgentHint')}
+              value={values.attachToWorkspaceAgents}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(attachToWorkspaceAgents) => { void update({ attachToWorkspaceAgents }); }}
+            />
+            <SettingsSwitch
+              label={t('runtimeSettings.attachSubagents')}
+              hint={t('runtimeSettings.attachSubagentsHint')}
+              value={values.attachSubagents}
+              disabled={settings.status !== 'ready' || !values.attachToWorkspaceAgents}
+              onValueChange={(attachSubagents) => { void update({ attachSubagents }); }}
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title={t('runtimeSettings.engineSection')}>
+          <SettingsCard>
+            <SettingsSelect
+              label={t('runtimeSettings.browserEngine')}
+              hint={status?.systemChromePath ? t('runtimeSettings.systemChromeFound', { path: status.systemChromePath }) : t('runtimeSettings.browserEngineHint')}
+              value={values.browserEngine}
+              options={engineOptions}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(browserEngine) => { void update({ browserEngine }); }}
+            />
+            <SettingsRow
+              label={t('runtimeSettings.fontsStatus')}
+              hint={status?.hasFontsConf ? t('runtimeSettings.fontsConfActive', { path: status.fontsConfPath }) : t('runtimeSettings.fontsConfMissing')}
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title={t('runtimeSettings.profileSection')}>
+          <SettingsCard>
+            <SettingsSelect
+              label={t('runtimeSettings.profileMode')}
+              hint={t('runtimeSettings.profileModeHint')}
+              value={values.profileMode}
+              options={profileOptions}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(profileMode) => { void update({ profileMode }); }}
+            />
+            <SettingsRow
+              label={t('runtimeSettings.sharedStateFile')}
+              hint={status?.exists ? t('runtimeSettings.sharedStateInfo', { cookies: status.cookieCount, origins: status.originCount, path: status.path }) : t('runtimeSettings.sharedStateEmpty')}
+            />
+            {workspaceOptions.length > 0 ? (
+              <SettingsSelect
+                label={t('runtimeSettings.targetWorkspace')}
+                hint={t('runtimeSettings.targetWorkspaceHint')}
+                value={selectedWorkspace || workspaceOptions[0].value}
+                options={workspaceOptions}
+                onValueChange={setSelectedWorkspace}
+              />
+            ) : (
+              <SettingsRow label={t('runtimeSettings.targetWorkspace')} hint={t('runtimeSettings.noRunningWorkspace')} />
+            )}
+            <SettingsInput
+              label={t('runtimeSettings.importFilePath')}
+              hint={t('runtimeSettings.importFilePathHint')}
+              placeholder="/path/to/storageState.json"
+              initialValue={importPath}
+              onChangeText={setImportPath}
+            />
+            <SettingsAction
+              label={t('runtimeSettings.saveSharedState')}
+              hint={t('runtimeSettings.saveSharedStateHint')}
+              actionLabel={t('runtimeSettings.saveAction')}
+              disabled={busy || !selectedWorkspace}
+              onPress={() => { void handleSave(); }}
+            />
+            <SettingsAction
+              label={t('runtimeSettings.applySharedState')}
+              hint={t('runtimeSettings.applySharedStateHint')}
+              actionLabel={t('runtimeSettings.applyAction')}
+              disabled={busy || !selectedWorkspace}
+              onPress={() => { void handleApply(); }}
+            />
+            {feedback ? <SettingsRow label={t('runtimeSettings.result')} hint={feedback} /> : null}
+          </SettingsCard>
+        </SettingsSection>
+      </View>
+    </ScrollView>
+  );
+}

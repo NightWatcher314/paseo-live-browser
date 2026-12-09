@@ -3,17 +3,71 @@ import { BUILTIN_CATALOGS } from './server/locales';
 import { registerClientChunks } from "./server/ui-chunk";
 import type { PluginServerContext, PluginHandlerContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
+import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
 import { BrowserAgentDirectory, BrowserAgentService, WorkspaceDirectory, browserOptions, workspaceServices, type PaseoWorkspace } from './server/service';
 import { BrowserOverviewService } from './server/overview';
 import { AgentPortService } from './server/agent-ports';
 
 type Paseo=PluginHandlerContext['paseo'];
+type SessionOpenRequest={
+ agentId:string;workspaceId:string|null;provider:string;cwd:string;
+ labels?:Record<string,string>;background?:boolean;purpose?:string;
+ capabilities?:{mcpServers?:boolean};
+ mcpServers?:Record<string,unknown>;
+};
+type ServerWithAddHook=PluginServerContext&{
+ addHook?:(name:'agent.open.before',handler:(event:{request:SessionOpenRequest})=>Promise<SessionOpenRequest|undefined>)=>()=>void;
+};
+const PARENT_AGENT_LABEL='paseo.parent-agent-id';
+const DEDICATED_BROWSER_LABEL='server-browser.workspace';
 
 export default function contribute(server:PluginServerContext,deps:{manager?:BrowserManager;directory?:WorkspaceDirectory;ports?:AgentPortService}={}){
  const locales=createLocaleService(server,{pluginId:'server-browser',builtins:BUILTIN_CATALOGS});
  registerClientChunks(server);
- const manager=deps.manager??new BrowserManager(),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
+ const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
+ let runtimeConfig:RuntimeSettingsValues={...DEFAULT_RUNTIME_SETTINGS};
+ const applyRuntimeConfig=(values:RuntimeSettingsValues)=>{
+  runtimeConfig=values;
+  manager.setRuntimeConfig?.({engine:values.browserEngine,profileMode:values.profileMode});
+ };
+ const runtimeSettingsHandle=server.registerSettings(runtimeSettings);
+ const readRuntimeConfig=async():Promise<RuntimeSettingsValues>=>{
+  try{
+   const current=await runtimeSettingsHandle.read();
+   if(current.status==='ready'&&current.values&&typeof current.values==='object'){
+    const merged={...DEFAULT_RUNTIME_SETTINGS,...current.values};
+    applyRuntimeConfig(merged);
+    return merged;
+   }
+  }catch{}
+  return runtimeConfig;
+ };
+ void readRuntimeConfig();
+ const unsubscribeRuntimeSettings=runtimeSettingsHandle.subscribe(state=>{
+  if(state.status==='ready'&&state.values&&typeof state.values==='object')applyRuntimeConfig({...DEFAULT_RUNTIME_SETTINGS,...state.values});
+ });
+ const unhookAgentOpen=(server as ServerWithAddHook).addHook?.('agent.open.before',async({request})=>{
+  if(request.purpose==='history'||request.background||!request.workspaceId)return;
+  if(request.capabilities&&request.capabilities.mcpServers===false)return;
+  if(request.labels?.[DEDICATED_BROWSER_LABEL])return;
+  if(request.mcpServers&&Object.hasOwn(request.mcpServers,'server_browser'))return;
+  const cfg=await readRuntimeConfig();
+  if(!cfg.attachToWorkspaceAgents)return;
+  const isSubagent=Boolean(request.labels?.[PARENT_AGENT_LABEL]?.trim());
+  if(isSubagent&&!cfg.attachSubagents)return;
+  if(request.cwd)manager.setWorkspaceDirectory(request.workspaceId,request.cwd);
+  if(typeof manager.prepareBridge==='function')await manager.prepareBridge();
+  const env=process.versions.electron?{ELECTRON_RUN_AS_NODE:'1'}:undefined;
+  const args=[manager.bridgePath,manager.metadataPath(request.workspaceId),'--lazy','--workspace',request.workspaceId,...(request.cwd?['--cwd',request.cwd]:[])];
+  return {
+   ...request,
+   mcpServers:{
+    ...(request.mcpServers??{}),
+    server_browser:{type:'stdio',command:process.execPath,args,...(env?{env}:{})},
+   },
+  };
+ });
  // Ports Agents opened: scanned only while a viewer polls (the services sheet is open, the app in front).
  const ports=deps.ports??new AgentPortService(paseo=>directory.list(paseo));
  let restoreTask:Promise<void>|undefined;
@@ -59,6 +113,9 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  handle(diagnosticsRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);const result=await manager.diagnostics(workspaceId);return {...result,session:await linkedState(paseo,result.session)};});
  handle(readPageRpc,async(input,{paseo})=>{await validate(paseo,input.workspaceId);return manager.read(input.workspaceId,input);});
  server.on('agent.turn_started',({agent},{paseo})=>{ports.invalidateAgent(agent.id);restoreSoon(paseo);});
+ handle(storageStateStatusRpc,async()=>manager.sharedStateStatus());
+ handle(saveSharedStateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return manager.saveSharedState(workspaceId);});
+ handle(applySharedStateRpc,async({workspaceId,sourcePath},{paseo})=>{await validate(paseo,workspaceId);return manager.applySharedState(workspaceId,sourcePath);});
  // Orphan cleanup deliberately bypasses require(): an archived workspace has no normal panel entry.
  handle(orphanRpc,async(_input,{paseo})=>({items:await manager.listOrphans((await directory.list(paseo)).map(item=>item.id))}));
  // Stopping or deleting a leftover retires that workspace in the manager; the directory records it too, so that if the
@@ -72,5 +129,5 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  server.on('agent.created',({agent},{paseo})=>{invalidateAgent(agent);restoreSoon(paseo);});
  server.on('workspace.created',()=>{directory.invalidate();overview.invalidate();});
  server.on('workspace.archived',async({workspace})=>{directory.retire(workspace.id);agentDirectory.invalidate(workspace.id);overview.invalidate();await manager.retireWorkspace(workspace.id);});
- return async()=>{locales.dispose();await manager.close();};
+ return async()=>{unhookAgentOpen?.();unsubscribeRuntimeSettings();locales.dispose();await manager.close();};
 }

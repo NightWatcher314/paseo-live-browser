@@ -5,6 +5,7 @@ import { createChunkLifetime } from './client/chunk-lifetime';
 import { getClientChunk } from './shared/ui-chunk';
 import { UI_CHUNK } from './shared/generated/ui-chunk-manifest';
 import { createClientI18n, useI18n } from './client/i18n-client';
+import { RuntimeSettingsScreen } from './client/fork-settings';
 import { boot as bootEn } from './shared/locales/en.json';
 import { boot as bootZh } from './shared/locales/zh-CN.json';
 import { t } from './shared/text';
@@ -34,6 +35,7 @@ export default function contribute(client: PluginClientContext) {
     ? client.addSidebarHeaderItem({ id: 'server-browser', title: t('boot.name'), Component: BrowserSidebar })
     : client.addSidebarItem({ id: 'server-browser', title: t('boot.name'), icon: 'MonitorSmartphone', surface: 'server-browser' }));
   cleanups.push(client.addWorkspacePanel({ id: 'server-browser', title: t('boot.name'), icon: 'MonitorSmartphone', context: 'workspace', Component: WorkspacePanel }));
+  cleanups.push(client.addSettingsScreen({ id: 'runtime', title: t('boot.runtimeSettingsTitle'), icon: 'SlidersHorizontal', Component: (props) => <RuntimeSettingsScreen {...props} i18n={i18n} /> }));
   cleanups.push(client.addSettingsScreen({ id: 'language', title: t('boot.settingsTitle'), icon: 'Languages', Component: lazy('language') }));
   cleanups.push(i18n.localized(() => [client.addCommandCenterItem({
     id: 'open-server-browser', title: t('boot.openBrowser'), icon: 'MonitorSmartphone', context: 'global',

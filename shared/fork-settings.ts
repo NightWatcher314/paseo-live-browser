@@ -1,0 +1,71 @@
+import { defineRpc, defineSettings } from '@getpaseo/plugin';
+import { z } from 'zod';
+import { workspaceIdSchema } from './browser';
+
+export const browserEngineSchema = z.enum(['system-chrome', 'full-chromium', 'headless-shell']);
+export type BrowserEngine = z.infer<typeof browserEngineSchema>;
+
+export const profileModeSchema = z.enum(['isolated', 'shared']);
+export type ProfileMode = z.infer<typeof profileModeSchema>;
+
+export const runtimeSettingsSchema = z.object({
+  attachToWorkspaceAgents: z.boolean().default(true),
+  attachSubagents: z.boolean().default(false),
+  browserEngine: browserEngineSchema.default('system-chrome'),
+  profileMode: profileModeSchema.default('isolated'),
+});
+export type RuntimeSettingsValues = z.infer<typeof runtimeSettingsSchema>;
+
+export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
+  attachToWorkspaceAgents: true,
+  attachSubagents: false,
+  browserEngine: 'system-chrome',
+  profileMode: 'isolated',
+};
+
+export const runtimeSettings = defineSettings({
+  id: 'server-browser-runtime',
+  scope: 'host',
+  version: 1,
+  schema: runtimeSettingsSchema,
+});
+
+export const storageStateStatusRpc = defineRpc({
+  name: 'browser.storage_state.status',
+  input: z.object({}),
+  output: z.object({
+    exists: z.boolean(),
+    path: z.string(),
+    updatedAt: z.number().nullable(),
+    cookieCount: z.number().int().min(0),
+    originCount: z.number().int().min(0),
+    engine: browserEngineSchema,
+    profileMode: profileModeSchema,
+    systemChromePath: z.string().nullable(),
+    fontsConfPath: z.string(),
+    hasFontsConf: z.boolean(),
+    runningWorkspaces: z.array(z.object({ id: workspaceIdSchema, label: z.string() })),
+  }),
+});
+
+export const saveSharedStateRpc = defineRpc({
+  name: 'browser.storage_state.save',
+  input: z.object({ workspaceId: workspaceIdSchema }),
+  output: z.object({
+    path: z.string(),
+    cookieCount: z.number().int().min(0),
+    originCount: z.number().int().min(0),
+  }),
+});
+
+export const applySharedStateRpc = defineRpc({
+  name: 'browser.storage_state.apply',
+  input: z.object({
+    workspaceId: workspaceIdSchema,
+    sourcePath: z.string().max(1024).optional(),
+  }),
+  output: z.object({
+    importedCookies: z.number().int().min(0),
+    importedOrigins: z.number().int().min(0),
+  }),
+});

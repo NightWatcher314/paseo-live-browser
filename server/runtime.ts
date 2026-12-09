@@ -1,10 +1,53 @@
+import type { BrowserEngine } from '../shared/fork-settings';
 import { t } from '../shared/text';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { blockedHostResolverRules } from './navigation';
 
+export type { BrowserEngine };
 /** Host runtime (Playwright, Playwright MCP, reader libraries, optional lib/ and fonts.conf); prepared once by scripts/setup-runtime.mjs. */
 export function defaultRuntimeRoot(env:NodeJS.ProcessEnv=process.env):string{return env.PASEO_SERVER_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-server-browser');}
+/** Optional engine override via PASEO_SERVER_BROWSER_ENGINE: system-chrome, full-chromium, or headless-shell. */
+export function browserEngineFromEnv(env:NodeJS.ProcessEnv=process.env):BrowserEngine|undefined{
+ const value=env.PASEO_SERVER_BROWSER_ENGINE?.trim();
+ return value==='system-chrome'||value==='full-chromium'||value==='headless-shell'?value:undefined;
+}
+/** Candidate system Chrome/Chromium paths per platform for the system-chrome engine. */
+export function systemChromeCandidates(platform:NodeJS.Platform=process.platform):string[]{
+ if(platform==='linux')return ['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser','/snap/bin/chromium'];
+ if(platform==='darwin')return ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Chromium.app/Contents/MacOS/Chromium'];
+ if(platform==='win32')return ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'];
+ return [];
+}
+/** Where Playwright puts its full Chromium binary inside a chromium-<build> folder, per platform and CPU. */
+export function fullChromiumExecutables(platform:NodeJS.Platform=process.platform,arch:string=process.arch):string[]{
+ if(platform==='linux')return arch==='arm64'?['chrome-linux64/chrome','chrome-linux/chrome']:arch==='x64'?['chrome-linux64/chrome','chrome-linux/chrome']:[];
+ if(platform==='darwin')return arch==='arm64'
+  ?['chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing','chrome-mac/Chromium.app/Contents/MacOS/Chromium']
+  :arch==='x64'?['chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing','chrome-mac/Chromium.app/Contents/MacOS/Chromium']:[];
+ if(platform==='win32')return arch==='x64'||arch==='arm64'?['chrome-win64/chrome.exe','chrome-win/chrome.exe']:[];
+ return [];
+}
+/** True when a Chromium binary path looks like chrome-headless-shell rather than full Chrome/Chromium. */
+export function isHeadlessShellPath(executablePath:string):boolean{
+ return /headless[_-]shell/i.test(path.basename(executablePath));
+}
+/** Generates a fontconfig file that preserves system fonts and prefers the given CJK families as fallbacks. */
+export function buildCjkFontsConf(families:readonly string[]):string{
+ const preferred=families.map(name=>name.trim()).filter(Boolean).slice(0,8);
+ const escapeXml=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+ const edits=(generic:string)=>preferred.map(family=>`      <string>${escapeXml(family)}</string>`).join('\n')
+  ?`  <alias>\n    <family>${generic}</family>\n    <prefer>\n${preferred.map(family=>`      <family>${escapeXml(family)}</family>`).join('\n')}\n    </prefer>\n  </alias>`:'';
+ return `<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+${edits('sans-serif')}
+${edits('serif')}
+${edits('monospace')}
+</fontconfig>
+`;
+}
 /** Optional proxy for the shared Chromium only. Without it Chromium follows the daemon's HTTP(S)_PROXY / ALL_PROXY variables. */
 export function browserProxy(env:NodeJS.ProcessEnv=process.env):string|undefined{
  const value=env.PASEO_SERVER_BROWSER_PROXY?.trim();if(!value)return undefined;
@@ -29,8 +72,8 @@ export function headlessShellExecutable(platform:NodeJS.Platform=process.platfor
  */
 export type SandboxMode='auto'|'on'|'off';
 export function browserSandboxMode(env:NodeJS.ProcessEnv=process.env):SandboxMode{const value=env.PASEO_SERVER_BROWSER_SANDBOX?.trim();return value==='1'?'on':value==='0'?'off':'auto';}
-export function chromiumArguments(options:{profileDir:string;width:number;height:number;proxy?:string;sandbox?:boolean}):string[]{
- return ['--headless',...(options.sandbox?[]:['--no-sandbox']),'--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update',
+export function chromiumArguments(options:{profileDir:string;width:number;height:number;proxy?:string;sandbox?:boolean;headlessNew?:boolean}):string[]{
+ return [options.headlessNew?'--headless=new':'--headless',...(options.headlessNew?['--disable-blink-features=AutomationControlled']:[]),...(options.sandbox?[]:['--no-sandbox']),'--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update',
   '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--host-resolver-rules=${blockedHostResolverRules()}`,...(options.proxy?[`--proxy-server=${options.proxy}`]:[]),`--user-data-dir=${options.profileDir}`,`--window-size=${options.width},${options.height}`,'about:blank'];
 }
 /** Environment variables a child process may inherit: paths, locale, time zone, temporary and XDG folders. Everything else in the daemon's environment stays out. */

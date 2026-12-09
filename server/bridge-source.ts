@@ -50,13 +50,15 @@ export const bridgeMessages=()=>({
  uploadOutside:t('bridge.uploadOutside'),
  unsupportedTool:t('bridge.unsupportedTool'),
  selectionFailed:t('bridge.selectionFailed'),
+ batchInvalid:t('bridge.batchInvalid'),
+ batchUnsupportedTool:t('bridge.batchUnsupportedTool'),
 });
 
 export const bridgeSource = String.raw`import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {constants} from 'node:fs';
 import {lstat,open,readFile,realpath,stat} from 'node:fs/promises';
-import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
+import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 
@@ -67,6 +69,11 @@ let messages=__SERVER_BROWSER_TEXT__;
 function text(id,params={}){return (messages[id]||id).replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g,(whole,key)=>Object.hasOwn(params,key)?String(params[key]??''):whole);}
 const metadataPath=process.argv[2];
 if(!metadataPath) throw new Error(text('metadataRequired'));
+const cliArgs=process.argv.slice(3);
+const lazyMode=cliArgs.includes('--lazy');
+function cliFlag(name){const index=cliArgs.indexOf(name);return index>=0&&index+1<cliArgs.length?cliArgs[index+1]:undefined;}
+const lazyWorkspaceId=cliFlag('--workspace')||basename(dirname(metadataPath));
+const lazyWorkspaceDir=cliFlag('--cwd');
 // What Playwright MCP writes (screenshots, request and console files, downloads) is for the daemon user alone, whatever
 // umask the Agent was started with.
 process.umask(0o077);
@@ -204,8 +211,24 @@ function callChild(method,params,timeoutMs){
   pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
  });
 }
+async function ensureWorkspaceStarted(){
+ const gateFile=join(dirname(dirname(metadataPath)),'gate.json');
+ const gate=await readJson(gateFile,65536);
+ const endpointUrl=new URL(gate.endpoint);
+ if(endpointUrl.protocol!=='http:'||endpointUrl.hostname!=='127.0.0.1')throw new Error(text('loopbackRequired'));
+ const response=await fetch(gate.endpoint+'/ensure',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+gate.token},body:JSON.stringify({workspaceId:lazyWorkspaceId,...(lazyWorkspaceDir?{workspaceDirectory:lazyWorkspaceDir}:{})}),signal:AbortSignal.timeout(30000)});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||text('controlFailed'));
+ return data;
+}
 async function ensureChild(){
- const fresh=await awaitMetadata(5000);
+ let fresh;
+ try{fresh=await awaitMetadata(lazyMode?1500:5000);}
+ catch(error){
+  if(!lazyMode||!error||error.code!=='ENOENT')throw error;
+  await ensureWorkspaceStarted();
+  fresh=await awaitMetadata(15000);
+ }
  if(child&&fresh.cdpEndpoint===metadata?.cdpEndpoint&&fresh.endpoint===metadata?.endpoint&&fresh.workspaceDirectory===metadata?.workspaceDirectory){metadata=fresh;return;}
  await launch(fresh);
  if(initializeParams){await callChild('initialize',initializeParams,budgets.mcpCallMs);if(initialized)child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');}
@@ -227,11 +250,41 @@ const fileTools=new Set(['browser_file_upload','browser_drop']);
 const responseParts=new Set(['response-headers','response-body']);
 // Arbitrary Node.js in the Playwright MCP process is not a browsing tool: it would outlive manual takeover and act as the daemon user.
 const unsafeTools=new Set(['browser_run_code_unsafe','browser_run_code']);
-const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Server Browser panel. Prefer it for shared-browser tasks; other browser servers have separate sessions. Manual takeover blocks writes and reading the page structure (browser_snapshot, browser_find, browser_wait_for), network and console: look with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are not available; browser_network_request takes part response-headers or response-body. Use browser_read_page for article text and browser_diagnostics for page/network/login problems. Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Server Browser panel. Prefer it for shared-browser tasks; other browser servers have separate sessions. Manual takeover blocks writes and reading the page structure (browser_snapshot, browser_find, browser_wait_for), network and console: look with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are not available; browser_network_request takes part response-headers or response-body. Use browser_batch to execute multi-step form/navigation sequences in one call (manual takeover still halts between every step). Use browser_read_page for article text and browser_diagnostics for page/network/login problems. Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const batchAllowedTools=new Set(['browser_navigate','browser_navigate_back','browser_click','browser_type','browser_fill_form','browser_press_key','browser_select_option','browser_hover','browser_wait_for','browser_evaluate','browser_snapshot','browser_take_screenshot']);
 const extraTools=[
  {name:'browser_read_page',description:'Read the current or explicit shared tab as clean article Markdown or visible text, optionally filtered by literal text. No navigation or modification. Reports truncation and extraction method.',inputSchema:{type:'object',properties:{tabId:{type:'string'},mode:{type:'string',enum:['article','visible'],default:'article'},selector:{type:'string',maxLength:500},query:{type:'string',maxLength:200},maxChars:{type:'integer',minimum:500,maximum:60000,default:16000}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
  {name:'browser_diagnostics',description:'Inspect shared browser/runtime and visible network/login signals. Does not navigate, refresh or expose cookies. Accessible pages do not prove successful authentication.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
+ {name:'browser_batch',description:'Execute an ordered sequence of shared-browser steps in one tool call while re-validating lease and manual takeover before every step. Stops immediately on takeover or error (unless stopOnError is false). Set finalSnapshot: true to capture a browser_snapshot at the end.',inputSchema:{type:'object',properties:{steps:{type:'array',minItems:1,maxItems:30,items:{type:'object',properties:{tool:{type:'string',enum:[...batchAllowedTools]},arguments:{type:'object'},delayMs:{type:'integer',minimum:0,maximum:10000}},required:['tool'],additionalProperties:false}},stopOnError:{type:'boolean',default:true},finalSnapshot:{type:'boolean',default:false}},required:['steps'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
 ];
+function staticToolCatalog(){
+ const base=[
+  {name:'browser_navigate',description:'Navigate the shared browser tab to an HTTP(S) URL.',inputSchema:{type:'object',properties:{url:{type:'string'}},required:['url']}},
+  {name:'browser_navigate_back',description:'Go back to the previous page.',inputSchema:{type:'object',properties:{}}},
+  {name:'browser_snapshot',description:'Capture accessibility snapshot of the current page.',inputSchema:{type:'object',properties:{}}},
+  {name:'browser_click',description:'Click an element on the current page.',inputSchema:{type:'object',properties:{element:{type:'string'},ref:{type:'string'}},required:['ref']}},
+  {name:'browser_type',description:'Type text into an editable element.',inputSchema:{type:'object',properties:{element:{type:'string'},ref:{type:'string'},text:{type:'string'},submit:{type:'boolean'},slowly:{type:'boolean'}},required:['ref','text']}},
+  {name:'browser_fill_form',description:'Fill multiple form fields.',inputSchema:{type:'object',properties:{fields:{type:'array',items:{type:'object'}}},required:['fields']}},
+  {name:'browser_press_key',description:'Press a key on the keyboard.',inputSchema:{type:'object',properties:{key:{type:'string'}},required:['key']}},
+  {name:'browser_select_option',description:'Select an option in a dropdown.',inputSchema:{type:'object',properties:{element:{type:'string'},ref:{type:'string'},values:{type:'array',items:{type:'string'}}},required:['ref','values']}},
+  {name:'browser_hover',description:'Hover over an element.',inputSchema:{type:'object',properties:{element:{type:'string'},ref:{type:'string'}},required:['ref']}},
+  {name:'browser_drag',description:'Drag and drop between two elements.',inputSchema:{type:'object',properties:{startElement:{type:'string'},startRef:{type:'string'},endElement:{type:'string'},endRef:{type:'string'}},required:['startRef','endRef']}},
+  {name:'browser_drop',description:'Drop files or data onto an element (regular files inside workspace only).',inputSchema:{type:'object',properties:{paths:{type:'array',items:{type:'string'}}}}},
+  {name:'browser_file_upload',description:'Upload one or multiple regular files inside the workspace directory.',inputSchema:{type:'object',properties:{paths:{type:'array',items:{type:'string'}}}}},
+  {name:'browser_handle_dialog',description:'Respond to the pending shared-page dialog. It stays open until explicitly accepted or dismissed; manual takeover blocks Agent responses.',inputSchema:{type:'object',properties:{accept:{type:'boolean'},promptText:{type:'string'},dialogId:{type:'string'}},required:['accept'],additionalProperties:false}},
+  {name:'browser_evaluate',description:'Evaluate a JavaScript function on the current page or element.',inputSchema:{type:'object',properties:{function:{type:'string'},element:{type:'string'},ref:{type:'string'}},required:['function']}},
+  {name:'browser_find',description:'Find elements on the current page.',inputSchema:{type:'object',properties:{query:{type:'string'}}}},
+  {name:'browser_wait_for',description:'Wait for text to appear/disappear or a time to pass.',inputSchema:{type:'object',properties:{time:{type:'number'},text:{type:'string'},textGone:{type:'string'}}}},
+  {name:'browser_take_screenshot',description:'Take a screenshot of the current page.',inputSchema:{type:'object',properties:{raw:{type:'boolean'},filename:{type:'string'},element:{type:'string'},ref:{type:'string'},fullPage:{type:'boolean'}}}},
+  {name:'browser_console_messages',description:'Return console messages from the current page.',inputSchema:{type:'object',properties:{onlyErrors:{type:'boolean'}}}},
+  {name:'browser_network_requests',description:'List network requests from the current page.',inputSchema:{type:'object',properties:{}}},
+  {name:'browser_network_request',description:'Inspect response headers or body of a network request.',inputSchema:{type:'object',properties:{index:{type:'number'},part:{type:'string',enum:['response-headers','response-body']}},required:['index','part']}},
+  {name:'browser_resize',description:'Resize the browser viewport.',inputSchema:{type:'object',properties:{width:{type:'number'},height:{type:'number'}},required:['width','height']}},
+  {name:'browser_emulate_media',description:'Emulate CSS media features.',inputSchema:{type:'object',properties:{colorScheme:{type:'string'},reducedMotion:{type:'string'}}}},
+  {name:'browser_tabs',description:'List, create, select or close shared tabs. Prefer stable tabId from list for select/close. Index refers to the last listed snapshot; closed targets fail rather than selecting another page.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','new','close','select']},index:{type:'number'},tabId:{type:'string',description:'Stable tab ID from browser_tabs list; preferred over index'},url:{type:'string'}},required:['action']}},
+ ];
+ return [...base,...extraTools];
+}
 function textResult(value){return {content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value,null,2)}]};}
 function refusal(id,text){send({jsonrpc:'2.0',id,result:{isError:true,content:[{type:'text',text}]}});}
 function toolCatalog(result){return {...result,tools:[...(result.tools||[]).filter(t=>readonlyTools.has(t.name)||writeTools.has(t.name)).map(tool=>tool.name==='browser_handle_dialog'?{...tool,description:'Respond to the pending shared-page dialog. It stays open until explicitly accepted or dismissed; manual takeover blocks Agent responses.',inputSchema:{type:'object',properties:{accept:{type:'boolean'},promptText:{type:'string'},dialogId:{type:'string'}},required:['accept'],additionalProperties:false}}:tool.name==='browser_tabs'?{...tool,description:'List, create, select or close shared tabs. Prefer stable tabId from list for select/close. Index refers to the last listed snapshot; closed targets fail rather than selecting another page.',inputSchema:{...tool.inputSchema,properties:{...tool.inputSchema.properties,tabId:{type:'string',description:'Stable tab ID from browser_tabs list; preferred over index'}}}}:tool),...extraTools]};}
@@ -295,18 +348,53 @@ async function workspaceFiles(paths){
  return checked;
 }
 function withoutRoots(params){const capabilities={...(params&&params.capabilities||{})};delete capabilities.roots;return {...params,capabilities};}
+async function selectActiveTabForLease(leaseId){
+ const selected=await control('validate',{leaseId});
+ if(!Number.isInteger(selected.activeIndex)||selected.activeIndex<0)throw new Error(text('targetClosed'));
+ // Populate Playwright MCP's lazy tab list before selecting an existing CDP target.
+ const listing=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'list'}},budgets.mcpInternalMs);
+ if(listing.isError)throw new Error(text('tabsUnreadable'));
+ const target=(selected.targets||[]).find(item=>item&&item.id===selected.activeTargetId);
+ const matched=matchTab(tabEntries(listing),target);
+ if(matched.kind==='ambiguous')throw new Error(text('ambiguousTab'));
+ if(matched.kind==='missing')throw new Error(text('tabNotListed'));
+ const selection=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'select',index:matched.kind==='match'?matched.index:selected.activeIndex}},budgets.mcpInternalMs);
+ if(selection.isError)throw new Error(text('selectionFailed',{error:(selection.content||[]).filter(item=>item.type==='text').map(item=>item.text).join('\n')}));
+ if(matched.kind==='match'){
+  const relisting=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'list'}},budgets.mcpInternalMs);
+  if(relisting.isError)throw new Error(text('tabsUnreadable'));
+  const current=tabEntries(relisting).find(item=>item.current);
+  if(!current||current.index!==matched.index||!sameUrl(current.url,target.url)||(matched.title!==undefined&&current.title!==matched.title))throw new Error(text('tabsChanged'));
+ }
+ return selected;
+}
+function extractResultText(result){
+ return (result&&Array.isArray(result.content)?result.content:[]).filter(item=>item&&item.type==='text').map(item=>item.text).join('\n');
+}
 async function handle(message){
  if(!message.method){child?.stdin.write(JSON.stringify(message)+'\n');return;}
  if(message.method==='initialize'){
   // Playwright MCP resolves and confines file names against its working directory, the workspace; not the client's roots.
   initializeParams=withoutRoots(message.params);
+  if(lazyMode){
+   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'server-browser',version:'0.13.5'},instructions:serverInstructions}});
+   return;
+  }
   await launch(await awaitMetadata(Number(process.env.PASEO_SERVER_BROWSER_BRIDGE_WAIT_MS)||20000));
   const result=await callChild(message.method,initializeParams,budgets.mcpCallMs);
   send({jsonrpc:'2.0',id:message.id,result:{...result,instructions:serverInstructions+'\n'+(result.instructions||'')}});return;
  }
  if(message.method==='notifications/roots/list_changed')return;
  if(message.method!=='tools/call'){
-  if(message.method==='notifications/initialized')initialized=true;
+  if(message.method==='notifications/initialized'){
+   initialized=true;
+   if(lazyMode&&!child)return;
+  }
+  if(lazyMode&&message.method==='tools/list'&&!child){
+   let running=false;
+   try{await readMetadata();running=true;}catch{}
+   if(!running){send({jsonrpc:'2.0',id:message.id,result:{tools:staticToolCatalog()}});return;}
+  }
   await ensureChild();
   if(message.id!==undefined){const result=await callChild(message.method,message.params,budgets.mcpCallMs);send({jsonrpc:'2.0',id:message.id,result:message.method==='tools/list'?toolCatalog(result):result});}
   else child.stdin.write(JSON.stringify(message)+'\n');
@@ -315,13 +403,59 @@ async function handle(message){
  const name=message.params?.name;
  const args=message.params?.arguments||{};
  if(name==='browser_handle_dialog'){
-  try{const value=await control('dialog',{accept:args.accept,promptText:args.promptText,dialogId:args.dialogId});send({jsonrpc:'2.0',id:message.id,result:textResult(value)});}
+  try{if(lazyMode)await ensureChild();const value=await control('dialog',{accept:args.accept,promptText:args.promptText,dialogId:args.dialogId});send({jsonrpc:'2.0',id:message.id,result:textResult(value)});}
   catch(error){refusal(message.id,error.message||text('dialogFailed'));}
   return;
  }
  if(name==='browser_diagnostics'||name==='browser_read_page'){
-  try{const value=await control(name==='browser_diagnostics'?'diagnostics':'read',{...args,toolName:name});send({jsonrpc:'2.0',id:message.id,result:textResult(value)});}
+  try{if(lazyMode)await ensureChild();const value=await control(name==='browser_diagnostics'?'diagnostics':'read',{...args,toolName:name});send({jsonrpc:'2.0',id:message.id,result:textResult(value)});}
   catch(error){refusal(message.id,error.message||text('inspectionFailed'));}
+  return;
+ }
+ if(name==='browser_batch'){
+  const steps=args.steps;
+  if(!Array.isArray(steps)||steps.length<1||steps.length>30){refusal(message.id,text('batchInvalid'));return;}
+  for(const step of steps){
+   if(!step||typeof step!=='object'||typeof step.tool!=='string'||!batchAllowedTools.has(step.tool)){refusal(message.id,text('batchUnsupportedTool',{name:String(step&&step.tool)}));return;}
+   if(step.arguments!==undefined&&(typeof step.arguments!=='object'||step.arguments===null||Array.isArray(step.arguments))){refusal(message.id,text('batchInvalid'));return;}
+  }
+  const stopOnError=args.stopOnError!==false;
+  let lease;
+  try{
+   await ensureChild();
+   lease=await control('acquire',{write:true,toolName:'browser_batch'});
+   const selected=await selectActiveTabForLease(lease.leaseId);
+   const results=[];
+   let failedAny=false;
+   for(let index=0;index<steps.length;index++){
+    const step=steps[index];
+    let stepArgs=step.arguments?{...step.arguments}:{};
+    const validated=await control('validate',{leaseId:lease.leaseId,...(step.tool==='browser_navigate'?{url:stepArgs.url}:{})});
+    if(validated.activeTargetId!==selected.activeTargetId||validated.activeIndex!==selected.activeIndex)throw new Error(text('tabsChanged'));
+    if(step.tool==='browser_navigate'){
+     if(typeof validated.url!=='string')throw new Error(text('unconfirmedNavigation'));
+     stepArgs={...stepArgs,url:validated.url};
+    }
+    const stepResult=await callChild('tools/call',{name:step.tool,arguments:stepArgs},budgets.mcpCallMs);
+    const ok=stepResult.isError!==true;
+    const rawText=extractResultText(stepResult);
+    results.push({index,tool:step.tool,ok,output:rawText.length>4000?rawText.slice(0,4000)+'…':rawText});
+    if(!ok){failedAny=true;if(stopOnError)break;}
+    const delay=typeof step.delayMs==='number'&&Number.isFinite(step.delayMs)?Math.max(0,Math.min(10000,Math.floor(step.delayMs))):0;
+    if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
+   }
+   let finalSnapshotText;
+   if(args.finalSnapshot===true&&!(failedAny&&stopOnError)){
+    const validated=await control('validate',{leaseId:lease.leaseId});
+    if(validated.activeTargetId!==selected.activeTargetId||validated.activeIndex!==selected.activeIndex)throw new Error(text('tabsChanged'));
+    const snap=await callChild('tools/call',{name:'browser_snapshot',arguments:{}},budgets.mcpCallMs);
+    finalSnapshotText=extractResultText(snap);
+   }
+   await control('release',{leaseId:lease.leaseId,failed:failedAny});lease=undefined;
+   const payload={ok:!failedAny,completedSteps:results.length,totalSteps:steps.length,steps:results,...(finalSnapshotText!==undefined?{finalSnapshot:finalSnapshotText}:{})};
+   send({jsonrpc:'2.0',id:message.id,result:{...(failedAny?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(payload,null,2)}]}});
+  }catch(error){refusal(message.id,error instanceof Error?error.message:text('callFailed'));}
+  finally{if(lease)await control('release',{leaseId:lease.leaseId,failed:true}).catch(()=>{});}
   return;
  }
  if(name==='browser_close'||name==='browser_install'){refusal(message.id,text('panelManaged'));return;}
@@ -347,28 +481,7 @@ async function handle(message){
    await control('release',{leaseId:lease.leaseId,failed:false});lease=undefined;
    send({jsonrpc:'2.0',id:message.id,result:textResult(rememberTabs(result))});return;
   }
-  const selected=await control('validate',{leaseId:lease.leaseId});
-  if(!Number.isInteger(selected.activeIndex)||selected.activeIndex<0)throw new Error(text('targetClosed'));
-  // Populate Playwright MCP's lazy tab list before selecting an existing CDP target.
-  const listing=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'list'}},budgets.mcpInternalMs);
-  if(listing.isError)throw new Error(text('tabsUnreadable'));
-  // That list's index belongs to Playwright MCP's own page order, not the plugin's. Select the tab the list
-  // identifies. A list that parsed but does not identify one tab fails before select, instead of falling back to the
-  // plugin's index. Only a list this bridge cannot parse at all keeps the raw index, with no (current) check.
-  const target=(selected.targets||[]).find(item=>item&&item.id===selected.activeTargetId);
-  const matched=matchTab(tabEntries(listing),target);
-  if(matched.kind==='ambiguous')throw new Error(text('ambiguousTab'));
-  if(matched.kind==='missing')throw new Error(text('tabNotListed'));
-  const selection=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'select',index:matched.kind==='match'?matched.index:selected.activeIndex}},budgets.mcpInternalMs);
-  if(selection.isError)throw new Error(text('selectionFailed',{error:(selection.content||[]).filter(item=>item.type==='text').map(item=>item.text).join('\n')}));
-  // A URL match is checked against Playwright MCP's own (current) marker: that index, the target URL, and the title
-  // when the title was what distinguished two tabs with the same URL. Otherwise the tool would run on another page.
-  if(matched.kind==='match'){
-   const relisting=await callChild('tools/call',{name:'browser_tabs',arguments:{action:'list'}},budgets.mcpInternalMs);
-   if(relisting.isError)throw new Error(text('tabsUnreadable'));
-   const current=tabEntries(relisting).find(item=>item.current);
-   if(!current||current.index!==matched.index||!sameUrl(current.url,target.url)||(matched.title!==undefined&&current.title!==matched.title))throw new Error(text('tabsChanged'));
-  }
+  const selected=await selectActiveTabForLease(lease.leaseId);
   const validated=await control('validate',{leaseId:lease.leaseId});
   if(validated.activeTargetId!==selected.activeTargetId||validated.activeIndex!==selected.activeIndex)throw new Error(text('tabsChanged'));
   const result=await callChild(message.method,{...message.params,arguments:forwarded},budgets.mcpCallMs);
