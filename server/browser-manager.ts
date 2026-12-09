@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, BrowserPage as Page, BrowserCDPSession, BrowserDialog as PageDialog, BrowserFrame, BrowserStorageState } from './browser-types';
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
-import type { BrowserEngine, ProfileMode } from '../shared/fork-settings';
+import { resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
 import { demoHtml, demoRefreshScript } from './demo';
 import { maintainArtifacts } from './artifacts';
@@ -77,7 +77,7 @@ type LiveSession={
  persistTimer?:ReturnType<typeof setTimeout>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
-export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
+export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
 const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:55,cache:80},balanced:{quality:75,cache:120},sharp:{quality:90,cache:180}};
@@ -112,7 +112,7 @@ export class BrowserManager{
  private stopText:()=>void;
  private sessions=new Map<string,LiveSession>();private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;private bootstrapToken:Buffer=randomBytes(32);
  private retired=new Set<string>();private retiring=new Map<string,Promise<void>>();
- private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;private engine:BrowserEngine;private profileMode:ProfileMode;
+ private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;private engine:BrowserEngine;private profileMode:ProfileMode;private homeUrl:string;
  private maintenanceTimer?:ReturnType<typeof setInterval>;private restoring?:Promise<void>;
  private readonly budgets:Budgets;private readonly now:()=>number;private readonly powershell:PowerShell;
  /** Workspace directories from the daemon, for session.json: the bridge confines file uploads to them. */
@@ -139,11 +139,33 @@ export class BrowserManager{
   this.executableOverride=options.executablePath??process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
   this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
   this.profileMode=options.profileMode??'isolated';
+  this.homeUrl=options.homeUrl??'';
   this.budgets={...BUDGETS,...options.budgets};this.now=options.now??Date.now;this.powershell=options.powershell??powershell;
  }
- setRuntimeConfig(config:{engine?:BrowserEngine;profileMode?:ProfileMode}):void{
+ setRuntimeConfig(config:{engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string}):void{
   if(config.engine)this.engine=config.engine;
   if(config.profileMode)this.profileMode=config.profileMode;
+  if(config.homeUrl!==undefined)this.homeUrl=config.homeUrl;
+ }
+ /** Load the configured homepage (default Google in production) or fall back to the offline interactive demo page. */
+ private async loadNewTabPage(session:LiveSession,page:Page,id:string):Promise<void>{
+  const state=session.pageState.get(id);
+  const rawHome=resolveHomeUrl(this.homeUrl);
+  if(rawHome){
+   try{
+    const safeUrl=normalizeNavigationUrl(rawHome);
+    if(state)state.demo=false;
+    session.health=null;
+    await page.goto(safeUrl,{waitUntil:'domcontentloaded',timeout:15000});
+    return;
+   }catch(error){
+    if(state)state.requestFailure=safeFailure(error);
+    session.lastFailure=safeFailure(error);
+   }
+  }
+  if(page.url()!=='about:blank')await page.goto('about:blank').catch(()=>{});
+  await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});
+  if(state)state.demo=true;
  }
  async prepareBridge():Promise<void>{await this.ensureGate();}
  /** A language change updates plugin-owned demo labels in place, leaving website and user content alone. */
@@ -584,7 +606,8 @@ export class BrowserManager{
   const directory=path.dirname(this.metadataPath(session.workspaceId)),profileDir=path.join(directory,'profile');
   await ensurePrivateDirectory(this.runtimeRoot,t('runtime.runtimeDirectory'));await ensurePrivateDirectory(directory,t('runtime.workspaceDirectory'));await ensurePrivateDirectory(profileDir,t('runtime.profileDirectory'));await ensurePrivateDirectory(this.artifactDir(session.workspaceId),t('runtime.artifactDirectory'));
   if(stopped())return;
-  const savedTabs=session.savedTabs.length?session.savedTabs.slice(0,session.settings.maxTabs):[{url:'about:blank',demo:true,pinned:false,active:true}];
+   const hadSavedTabs=session.savedTabs.length>0;
+   const savedTabs=hadSavedTabs?session.savedTabs.slice(0,session.settings.maxTabs):[{url:'about:blank',demo:true,pinned:false,active:true}];
   const exists=(file:string)=>access(file).then(()=>true,()=>false),libDirectory=path.join(this.runtimeRoot,'lib'),fontsConf=path.join(this.runtimeRoot,'fonts.conf');
   const environment=chromiumEnvironment(process.env,{libDirectory:await exists(libDirectory)?libDirectory:undefined,fontsConf:await exists(fontsConf)?fontsConf:undefined});
   const proxy=browserProxy(),mode=browserSandboxMode(),resolved=await this.resolveExecutable(),executable=resolved.path,activePortFile=path.join(profileDir,'DevToolsActivePort');
@@ -624,7 +647,8 @@ export class BrowserManager{
    for(let index=0;index<savedTabs.length;index++){
     if(stopped())return;
     const saved=savedTabs[index],page=index===0?(session.context.pages()[0]??await context.newPage()):await context.newPage();const id=await this.trackPage(session,page);const state=session.pageState.get(id)!;state.pinned=saved.pinned;
-    if(saved.demo){await page.goto('about:blank');await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});state.demo=true;}
+    if(!hadSavedTabs){await this.loadNewTabPage(session,page,id);}
+    else if(saved.demo){await page.goto('about:blank');await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});state.demo=true;}
     else{const url=restorableUrl(saved.url);if(url){try{await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});}catch(error){state.requestFailure=safeFailure(error);state.url=url;session.lastFailure=state.requestFailure;}}}
     if(saved.active)activeId=id;
    }
@@ -1107,11 +1131,11 @@ export class BrowserManager{
      if(remaining)throw new Error(t('serverError.widthRemaining'));
      break;
     }
-    case 'newTab':{if(session.pages.size>=session.settings.maxTabs)throw new Error(t('serverError.maxTabs',{count:session.settings.maxTabs}));const url=action.url!==undefined?normalizeNavigationUrl(action.url):null;const created=await session.context!.newPage();await this.trackPage(session,created);if(url){session.health=null;await created.goto(url,{waitUntil:'domcontentloaded'});}else await created.setContent(demoHtml(),{waitUntil:'domcontentloaded'});break;}
+    case 'newTab':{if(session.pages.size>=session.settings.maxTabs)throw new Error(t('serverError.maxTabs',{count:session.settings.maxTabs}));const url=action.url!==undefined?normalizeNavigationUrl(action.url):null;const created=await session.context!.newPage();const newId=await this.trackPage(session,created);if(url){session.health=null;await created.goto(url,{waitUntil:'domcontentloaded'});}else await this.loadNewTabPage(session,created,newId);break;}
     // Switching away ends live input for the old tab for good: coming back (A → B → A) starts a new context, never the old one.
     case 'tab':{const target=this.requirePage(session,action.tabId);if(session.activeId!==action.tabId){session.activeId=action.tabId;this.endInputStream(session);}session.health=null;await target.bringToFront();break;}
     case 'pin':this.requirePage(session,action.tabId);session.pageState.get(action.tabId)!.pinned=action.pinned;break;
-    case 'closeTab':{const target=this.requirePage(session,action.tabId);if(session.pageState.get(action.tabId)?.pinned)throw new Error(t('serverError.pinnedClose'));await target.close();if(!session.pages.size){const created=await session.context!.newPage();await this.trackPage(session,created);await created.setContent(demoHtml(),{waitUntil:'domcontentloaded'});}break;}
+    case 'closeTab':{const target=this.requirePage(session,action.tabId);if(session.pageState.get(action.tabId)?.pinned)throw new Error(t('serverError.pinnedClose'));await target.close();if(!session.pages.size){const created=await session.context!.newPage();const newId=await this.trackPage(session,created);await this.loadNewTabPage(session,created,newId);}break;}
    }}catch(error){
     // A call cut short by stopping or restarting the browser is not this browser's error.
     if(generation===session.generation&&!session.stopping){if(['navigate','back','forward','reload'].includes(action.kind)||(action.kind==='newTab'&&action.url)){const state=session.activeId?session.pageState.get(session.activeId):undefined;if(state)state.requestFailure=safeFailure(error);session.health=null;}session.error=safeFailure(error);await this.persist(session);}

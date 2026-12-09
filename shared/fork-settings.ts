@@ -11,11 +11,29 @@ export type ProfileMode = z.infer<typeof profileModeSchema>;
 export const autoOpenTabSchema = z.enum(['background', 'explorer', 'off']);
 export type AutoOpenTabMode = z.infer<typeof autoOpenTabSchema>;
 
+export const DEFAULT_HOME_URL = 'https://www.google.com';
+
+/** Normalize user-configured homepage / new-tab URL. Returns null to use the built-in offline demo page. */
+export function resolveHomeUrl(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || /^(?:demo|about:blank)$/i.test(trimmed)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:/i.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export const runtimeSettingsSchema = z.object({
   attachToWorkspaceAgents: z.boolean().default(true),
   attachSubagents: z.boolean().default(false),
   autoOpenTab: autoOpenTabSchema.default('background'),
   browserEngine: browserEngineSchema.default('system-chrome'),
+  homeUrl: z.string().max(2048).default(DEFAULT_HOME_URL),
   profileMode: profileModeSchema.default('isolated'),
 });
 export type RuntimeSettingsValues = z.infer<typeof runtimeSettingsSchema>;
@@ -25,6 +43,7 @@ export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
   attachSubagents: false,
   autoOpenTab: 'background',
   browserEngine: 'system-chrome',
+  homeUrl: DEFAULT_HOME_URL,
   profileMode: 'isolated',
 };
 

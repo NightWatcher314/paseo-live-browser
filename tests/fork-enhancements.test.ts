@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server';
+import { DEFAULT_HOME_URL, resolveHomeUrl } from '../shared/fork-settings';
 import { BrowserManager } from '../server/browser-manager';
 import { buildCjkFontsConf, chromiumArguments, isHeadlessShellPath } from '../server/runtime';
 import { TestBrowserManager } from './manual-action';
@@ -222,5 +224,47 @@ test('lazy bridge lists tools without booting Chromium, auto-boots on first call
     await manager.close();
     await rm(dataRoot, { recursive: true, force: true });
     await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('custom homepage / new-tab URL normalization and live loading with demo fallback', { timeout: 60_000 }, async () => {
+  assert.equal(DEFAULT_HOME_URL, 'https://www.google.com');
+  assert.equal(resolveHomeUrl('https://www.google.com'), 'https://www.google.com/');
+  assert.equal(resolveHomeUrl('google.com/ncr'), 'https://google.com/ncr');
+  assert.equal(resolveHomeUrl(''), null);
+  assert.equal(resolveHomeUrl('  demo '), null);
+  assert.equal(resolveHomeUrl('about:blank'), null);
+  assert.equal(resolveHomeUrl('file:///etc/passwd'), null);
+
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'sb-home-url-'));
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>Custom Home</title><h1>Welcome Home</h1>');
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const addr = site.address();
+  assert(addr && typeof addr !== 'string');
+  const homeUrl = `http://127.0.0.1:${addr.port}/`;
+  const manager = new TestBrowserManager({ dataRoot, homeUrl });
+  try {
+    const started = await manager.start('home-ws');
+    assert.equal(started.title, 'Custom Home');
+    assert.equal(started.url, homeUrl);
+
+    const withNewTab = await manager.action('home-ws', { kind: 'newTab' });
+    assert.equal(withNewTab.tabs.length, 2);
+    assert.equal(withNewTab.title, 'Custom Home');
+    assert.equal(withNewTab.url, homeUrl);
+
+    // Updating homeUrl to blank switches future new tabs back to the built-in offline demo page immediately.
+    manager.setRuntimeConfig({ homeUrl: '' });
+    const withDemoTab = await manager.action('home-ws', { kind: 'newTab' });
+    assert.equal(withDemoTab.tabs.length, 3);
+    assert.equal(withDemoTab.url, 'about:blank');
+  } finally {
+    await manager.close();
+    site.closeAllConnections();
+    await new Promise<void>((resolve) => site.close(() => resolve()));
+    await rm(dataRoot, { recursive: true, force: true });
   }
 });

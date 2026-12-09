@@ -28,6 +28,8 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
   const applyState = useRpc(applySharedStateRpc);
   const [status, setStatus] = useState<StatusData | null>(null);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>('');
+  const [homeUrlDraft, setHomeUrlDraft] = useState<string>(DEFAULT_RUNTIME_SETTINGS.homeUrl);
+  const [homeFeedback, setHomeFeedback] = useState<string | null>(null);
   const [importPath, setImportPath] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,12 +48,24 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
 
   const values: RuntimeSettingsValues = settings.status === 'ready' ? { ...DEFAULT_RUNTIME_SETTINGS, ...settings.values } : DEFAULT_RUNTIME_SETTINGS;
 
+  useEffect(() => {
+    if (settings.status === 'ready') setHomeUrlDraft(values.homeUrl);
+  }, [settings.status, values.homeUrl]);
+
   const update = async (patch: Partial<RuntimeSettingsValues>) => {
-    if (settings.status !== 'ready') return;
+    if (settings.status !== 'ready') return false;
     setFeedback(null);
     const ok = await settings.save({ ...values, ...patch }, settings.revision);
     if (!ok) setFeedback(settings.saveError ?? t('runtimeSettings.saveFailed'));
     else reloadStatus();
+    return ok;
+  };
+
+  const handleSaveHomeUrl = async () => {
+    setHomeFeedback(null);
+    const next = homeUrlDraft.trim();
+    const ok = await update({ homeUrl: next });
+    if (ok) setHomeFeedback(next ? t('runtimeSettings.homeUrlSaved', { url: next }) : t('runtimeSettings.homeUrlDemoSaved'));
   };
 
   const handleSave = async () => {
@@ -144,6 +158,21 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
               options={engineOptions}
               disabled={settings.status !== 'ready'}
               onValueChange={(browserEngine) => { void update({ browserEngine }); }}
+            />
+            <SettingsInput
+              key={values.homeUrl}
+              label={t('runtimeSettings.homeUrl')}
+              hint={t('runtimeSettings.homeUrlHint')}
+              placeholder="https://www.google.com"
+              initialValue={values.homeUrl}
+              onChangeText={setHomeUrlDraft}
+            />
+            <SettingsAction
+              label={t('runtimeSettings.saveHomeUrl')}
+              hint={homeFeedback ?? t('runtimeSettings.saveHomeUrlHint')}
+              actionLabel={t('runtimeSettings.saveAction')}
+              disabled={settings.status !== 'ready'}
+              onPress={() => { void handleSaveHomeUrl(); }}
             />
             <SettingsRow
               label={t('runtimeSettings.fontsStatus')}

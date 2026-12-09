@@ -27,12 +27,12 @@ const DEDICATED_BROWSER_LABEL='server-browser.workspace';
 export default function contribute(server:PluginServerContext,deps:{manager?:BrowserManager;directory?:WorkspaceDirectory;ports?:AgentPortService}={}){
  const locales=createLocaleService(server,{pluginId:'server-browser',builtins:BUILTIN_CATALOGS});
  registerClientChunks(server);
- const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
+ const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode,homeUrl:DEFAULT_RUNTIME_SETTINGS.homeUrl}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
  if(!deps.manager)void manager.prepareBridge().catch(()=>{});
  let runtimeConfig:RuntimeSettingsValues={...DEFAULT_RUNTIME_SETTINGS};
  const applyRuntimeConfig=(values:RuntimeSettingsValues)=>{
   runtimeConfig=values;
-  manager.setRuntimeConfig?.({engine:values.browserEngine,profileMode:values.profileMode});
+  manager.setRuntimeConfig?.({engine:values.browserEngine,profileMode:values.profileMode,homeUrl:values.homeUrl});
  };
  const runtimeSettingsHandle=server.registerSettings(runtimeSettings);
  const readRuntimeConfig=async():Promise<RuntimeSettingsValues>=>{
