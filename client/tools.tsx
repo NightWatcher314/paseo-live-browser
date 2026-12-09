@@ -412,3 +412,48 @@ export function OrphansSheet({ theme, open, onClose, items, loading, error, stop
     <View style={{ flexDirection: 'row' }}><Button theme={theme} label={t("browserTools.refreshList")} icon="RefreshCw" busy={loading} onPress={onRefresh} /></View>
   </Sheet>;
 }
+
+export type ProfileItemView = { name: string; cookieCount: number; originCount: number; updatedAt: number | null; encrypted?: boolean; activeInWorkspaces: string[] };
+export function ProfileSheet({ theme, open, onClose, activeProfile, forkedFrom, encrypted, items, busy, error, onSwitch, onFork, onClear, onDelete }: {
+  theme: Theme; open: boolean; onClose: () => void; activeProfile: string; forkedFrom: string | null; encrypted: boolean; items: ProfileItemView[]; busy: boolean; error: string | null;
+  onSwitch: (name: string) => void; onFork: (sourceName: string) => void; onClear: () => void; onDelete: (name: string) => void;
+}) {
+  const { colors } = theme;
+  const [draft, setDraft] = useState('');
+  const trimmed = draft.trim();
+  const canCreate = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(trimmed);
+  return <Sheet title={t("browserUi.browserProfile")} open={open} onClose={onClose}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.xs }}>
+      <Badge theme={theme} tone="info" icon="User" label={t("browserUi.profileCurrent", { name: activeProfile })} />
+      {encrypted ? <Badge theme={theme} tone="success" icon="Lock" label={t("browserUi.profileEncrypted")} /> : null}
+    </View>
+    {forkedFrom ? <Banner theme={theme} tone="info" icon="GitFork" message={t("browserUi.profileForkedHint", { source: forkedFrom })} /> : null}
+    {error ? <Banner theme={theme} tone="danger" message={error} /> : null}
+    <View style={{ gap: space.xs }}>
+      {items.map((item) => {
+        const current = item.name === activeProfile;
+        const canDelete = item.name !== 'default' && item.name !== 'isolated' && item.activeInWorkspaces.length === 0;
+        return <View key={item.name} style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.xs, paddingHorizontal: space.sm, borderRadius: radius.md, borderWidth: hairline, borderColor: current ? colors.accent : colors.border, backgroundColor: current ? colors.surface1 : 'transparent' }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: fontSize.body, fontWeight: current ? '600' : '400' }}>{item.name}</Text>
+            {item.name !== 'isolated' ? <MetaLine theme={theme} parts={[t("browserUi.profileMeta", { cookies: item.cookieCount, origins: item.originCount })]} /> : null}
+          </View>
+          {!current ? <Button theme={theme} label={t("browserUi.profileSwitchAction")} size="sm" disabled={busy} testID={`server-browser-profile-switch-${item.name}`} onPress={() => onSwitch(item.name)} /> : null}
+          {canDelete ? <Button theme={theme} label={t("browserUi.profileDeleteAction")} icon="Trash2" variant="ghost" tone="danger" size="sm" disabled={busy} testID={`server-browser-profile-delete-${item.name}`} onPress={() => onDelete(item.name)} /> : null}
+        </View>;
+      })}
+    </View>
+    <View style={{ gap: space.xs, borderTopWidth: hairline, borderTopColor: colors.border, paddingTop: space.sm }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: fontSize.small }}>{t("browserUi.profileSwitchPrompt")}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+        <TextInput testID="server-browser-profile-input" value={draft} onChangeText={setDraft} editable={!busy} placeholder={t("browserUi.profileNamePlaceholder")} placeholderTextColor={colors.foregroundMuted}
+          style={{ flex: 1, minWidth: 0, color: colors.foreground, backgroundColor: colors.surface1, borderWidth: hairline, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: space.sm, height: 34, fontSize: fontSize.small }} />
+        <Button theme={theme} label={t("browserUi.profileSwitchAction")} variant="primary" size="sm" disabled={busy || !canCreate} testID="server-browser-profile-create" onPress={() => { if (canCreate) { onSwitch(trimmed); setDraft(''); } }} />
+      </View>
+    </View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, borderTopWidth: hairline, borderTopColor: colors.border, paddingTop: space.sm }}>
+      <Button theme={theme} label={t("browserUi.profileForkAction")} icon="GitFork" size="sm" disabled={busy} testID="server-browser-profile-fork" onPress={() => onFork(activeProfile === 'isolated' ? 'default' : activeProfile)} />
+      <Button theme={theme} label={t("browserUi.profileClearAction")} icon="Trash2" tone="danger" size="sm" disabled={busy} testID="server-browser-profile-clear" onPress={onClear} />
+    </View>
+  </Sheet>;
+}

@@ -1,7 +1,7 @@
 import { onTextChange } from '../shared/i18n';
 import { t } from '../shared/text';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, lstat, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -53,9 +53,9 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;reload?:boolean;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
-type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string};
+type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string;forkedFrom?:string|null};
 type LiveSession={
  workspaceId:string;status:BrowserSession['status'];mode:BrowserSession['mode'];width:number;height:number;agentId:string|null;error:string|null;
  browser?:Browser;context?:BrowserContext;child?:ChildProcess;cdpEndpoint?:string;
@@ -74,7 +74,7 @@ type LiveSession={
   */
  inputEpoch:number;inputStream:{viewerId:string;seq:number}|null;inputSeqs:Map<string,number>;inputSeqFloor:number;browserVersion:string;label:string|null;
  activity:BrowserActivityLog;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];recoveryTimer?:ReturnType<typeof setTimeout>;
- persistTimer?:ReturnType<typeof setTimeout>;profileSyncTimer?:ReturnType<typeof setTimeout>;profileName?:string;profileOrigins:Map<string,Array<{name:string;value:string}>>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
+ persistTimer?:ReturnType<typeof setTimeout>;profileSyncTimer?:ReturnType<typeof setTimeout>;profileName?:string;forkedFrom:string|null;visitedHosts:Set<string>;profileOrigins:Map<string,Array<{name:string;value:string}>>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
 export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
@@ -200,7 +200,7 @@ export class BrowserManager{
  private artifactDir(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'artifacts');}
  private session(workspaceId:string,allowRetired=false):LiveSession{
   safeId(workspaceId);if(this.retired.has(workspaceId)&&!allowRetired)throw new Error(t('serverError.workspaceArchived'));let session=this.sessions.get(workspaceId);
-  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
+  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],forkedFrom:null,visitedHosts:new Set(),profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
  }
  private activityPage(session:LiveSession,tabId:string|null):ActivityPage{
   const page=tabId?session.pages.get(tabId):undefined,info=tabId?session.pageState.get(tabId):undefined;
@@ -237,6 +237,7 @@ export class BrowserManager{
    session.recoveryAttempts=Array.isArray(saved.recoveryAttempts)?saved.recoveryAttempts.filter(value=>typeof value==='number'&&Date.now()-value<300_000):[];
    session.label=typeof saved.label==='string'?saved.label.slice(0,160):null;
    if(typeof saved.profileName==='string'&&PROFILE_NAME_RE.test(saved.profileName))session.profileName=saved.profileName;
+   session.forkedFrom=typeof saved.forkedFrom==='string'&&PROFILE_NAME_RE.test(saved.forkedFrom)?saved.forkedFrom:null;
   }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')session.error=t('serverError.savedStateUnreadable');}
   // A small regular file with a well-formed Agent id; anything else is ignored.
   try{const saved=await readPrivateJson(path.join(path.dirname(this.metadataPath(session.workspaceId)),'agent.json'),4096) as {agentId?:unknown};if(typeof saved?.agentId==='string'&&AGENT_ID.test(saved.agentId))session.agentId=saved.agentId;}catch{}
@@ -249,7 +250,7 @@ export class BrowserManager{
   if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}
   if(!session.stopping)this.rememberTabs(session);
   session.label=this.workspaceLabels.get(session.workspaceId)??session.label;
-  const saved:SavedState={version:2,desiredRunning:session.desiredRunning,mode:session.mode,width:session.deviceWidth,height:session.deviceHeight,devicePreset:session.devicePreset,tabs:session.savedTabs,settings:session.settings,recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,recoveryAttempts:session.recoveryAttempts,label:session.label,...(session.profileName?{profileName:session.profileName}:{})};
+  const saved:SavedState={version:2,desiredRunning:session.desiredRunning,mode:session.mode,width:session.deviceWidth,height:session.deviceHeight,devicePreset:session.devicePreset,tabs:session.savedTabs,settings:session.settings,recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,recoveryAttempts:session.recoveryAttempts,label:session.label,...(session.profileName?{profileName:session.profileName}:{}),...(session.forkedFrom?{forkedFrom:session.forkedFrom}:{})};
   const content=JSON.stringify(saved)+'\n';const operation=session.persistTail.then(()=>this.atomicPrivate(this.statePath(session.workspaceId),content));session.persistTail=operation.catch(()=>{});await operation;
  }
  private schedulePersist(session:LiveSession):void{
@@ -378,10 +379,10 @@ export class BrowserManager{
    if(route==='/diagnostics'){this.notifyAgentActivity(session);reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
    if(route==='/profile'){
     const profileAction=typeof input.action==='string'?input.action:'list';
-    const isWrite=profileAction==='switch'||profileAction==='clear'||profileAction==='delete';
+    const isWrite=profileAction==='switch'||profileAction==='fork'||profileAction==='clear'||profileAction==='delete';
     if(isWrite&&session.mode!=='agent')throw new Error(t('serverError.manualWrite'));
     this.notifyAgentActivity(session);
-    reply(200,await this.manageProfile(session.workspaceId,{action:profileAction,name:input.profileName},'agent'));
+    reply(200,await this.manageProfile(session.workspaceId,{action:profileAction,name:input.profileName,reload:typeof input.reload==='boolean'?input.reload:undefined},'agent'));
     return;
    }
    if(route==='/dialog'){
@@ -531,7 +532,7 @@ export class BrowserManager{
    page.on('close',()=>{if(generation!==session.generation)return;for(const remote of session.pageState.get(id)?.remote.values()??[])void remote.cdp.detach().catch(()=>{});session.pages.delete(id);session.pageState.delete(id);session.pageCdp.delete(id);void cdp.detach().catch(()=>{});this.clearPageDialogs(session,id);if(session.activeId===id)session.activeId=[...session.pages.keys()].at(-1)??null;session.epoch++;session.health=null;this.endInputStream(session);if(!session.stopping)this.schedulePersist(session);});
    trackedId=id;for(const dialog of earlyDialogs)this.recordDialog(session,id,dialog);earlyDialogs.length=0;
    // A frame in another renderer process (site isolation) is not part of this tab's CDP target; it is watched on its own.
-   page.on('framenavigated',frame=>{if(generation!==session.generation)return;if(frame!==page.mainFrame()){this.watchRemoteFrame(session,id,frame,generation);return;}const state=session.pageState.get(id);if(state){state.documentKey=undefined;state.url=page.url();state.demo=state.url==='about:blank';if(state.demo){state.httpStatus=null;state.requestFailure=null;}}session.health=null;this.invalidateView(session);this.schedulePersist(session);this.scheduleProfileSync(session);});
+   page.on('framenavigated',frame=>{if(generation!==session.generation)return;if(frame!==page.mainFrame()){this.watchRemoteFrame(session,id,frame,generation);return;}const state=session.pageState.get(id);if(state){state.documentKey=undefined;state.url=page.url();state.demo=state.url==='about:blank';if(state.demo){state.httpStatus=null;state.requestFailure=null;}}this.recordVisitedHost(session,page.url());session.health=null;this.invalidateView(session);this.schedulePersist(session);this.scheduleProfileSync(session);});
    page.on('framedetached',frame=>{const state=session.pageState.get(id),remote=state?.remote.get(frame);if(!state||!remote)return;state.remote.delete(frame);void remote.cdp.detach().catch(()=>{});});
    page.on('response',response=>{try{if(generation!==session.generation||response.frame()!==page.mainFrame()||!response.request().isNavigationRequest())return;const state=session.pageState.get(id);if(state){state.httpStatus=response.status();state.requestFailure=null;}session.health=null;}catch{}});
    page.on('requestfailed',request=>{try{if(generation!==session.generation||request.frame()!==page.mainFrame()||!request.isNavigationRequest())return;const failure=request.failure()?.errorText;if(failure&&!/ERR_ABORTED/.test(failure)){const state=session.pageState.get(id);if(state)state.requestFailure=safeFailure(failure);session.health=null;}}catch{}});
@@ -751,10 +752,75 @@ export class BrowserManager{
   return cookies;
  }
  private async readStorageStateFile(file:string):Promise<BrowserStorageState>{
-  const data=await readPrivateJson(file,5*1024*1024) as Partial<BrowserStorageState>;
+  const raw=await readPrivateJson(file,10*1024*1024) as Record<string,unknown>;
+  const data=await this.decodeStoragePayload(raw);
   const cookies=this.sanitizeCookies(data.cookies);
   const origins=Array.isArray(data.origins)?data.origins.filter(item=>item&&typeof item==='object'&&typeof item.origin==='string'&&Array.isArray(item.localStorage)):[];
   return {cookies,origins};
+ }
+ private profileEncryptionDisabled():boolean{
+  const flag=process.env.PASEO_SERVER_BROWSER_PROFILE_ENCRYPT?.trim().toLowerCase();
+  return flag==='0'||flag==='false'||flag==='off';
+ }
+ private async profileEncryptionKey():Promise<Buffer|null>{
+  if(this.profileEncryptionDisabled())return null;
+  const envKey=process.env.PASEO_SERVER_BROWSER_PROFILE_KEY?.trim();
+  if(envKey)return createHash('sha256').update(envKey,'utf8').digest();
+  await ensurePrivateDirectory(this.profilesDir,t('runtime.profileDirectory'));
+  const keyFile=path.join(this.profilesDir,'.key');
+  try{
+   const existing=(await readFile(keyFile,'utf8')).trim();
+   if(/^[0-9a-f]{64}$/i.test(existing))return Buffer.from(existing,'hex');
+  }catch{}
+  const fresh=randomBytes(32);
+  await this.atomicPrivate(keyFile,fresh.toString('hex')+'\n');
+  return fresh;
+ }
+ private async encodeStoragePayload(state:BrowserStorageState):Promise<string>{
+  const plain=JSON.stringify({cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]});
+  const key=await this.profileEncryptionKey();
+  if(!key)return plain+'\n';
+  const iv=randomBytes(12);
+  const cipher=createCipheriv('aes-256-gcm',key,iv);
+  const encrypted=Buffer.concat([cipher.update(plain,'utf8'),cipher.final()]);
+  const tag=cipher.getAuthTag();
+  return JSON.stringify({encrypted:true,v:1,alg:'aes-256-gcm',iv:iv.toString('base64'),tag:tag.toString('base64'),data:encrypted.toString('base64')})+'\n';
+ }
+ private async decodeStoragePayload(raw:Record<string,unknown>):Promise<Partial<BrowserStorageState>>{
+  if(raw.encrypted===true&&raw.alg==='aes-256-gcm'&&typeof raw.iv==='string'&&typeof raw.tag==='string'&&typeof raw.data==='string'){
+   const key=await this.profileEncryptionKey();
+   if(!key)throw new Error('Profile file is encrypted but encryption key is unavailable.');
+   const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(raw.iv,'base64'));
+   decipher.setAuthTag(Buffer.from(raw.tag,'base64'));
+   const plain=Buffer.concat([decipher.update(Buffer.from(raw.data,'base64')),decipher.final()]).toString('utf8');
+   return JSON.parse(plain) as Partial<BrowserStorageState>;
+  }
+  return raw as Partial<BrowserStorageState>;
+ }
+ private recordVisitedHost(session:LiveSession,rawUrl:string):void{
+  if(!rawUrl||!/^https?:/i.test(rawUrl))return;
+  try{const host=new URL(rawUrl).hostname.toLowerCase();if(host)session.visitedHosts.add(host);}catch{}
+ }
+ private cookieMatchesHosts(cookieDomain:string,hosts:Set<string>):boolean{
+  if(!hosts.size)return false;
+  const domain=cookieDomain.replace(/^\./,'').toLowerCase();
+  if(!domain)return false;
+  for(const host of hosts){if(host===domain||host.endsWith(`.${domain}`))return true;}
+  return false;
+ }
+ private originMatchesHosts(origin:string,hosts:Set<string>):boolean{
+  if(!hosts.size)return false;
+  try{const host=new URL(origin).hostname.toLowerCase();return hosts.has(host);}catch{return false;}
+ }
+ private async captureStorageState(context:BrowserContext):Promise<BrowserStorageState>{
+  if(typeof context.storageState!=='function')return {cookies:[],origins:[]};
+  try{
+   const state=await context.storageState({indexedDB:true});
+   return {cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]};
+  }catch{
+   const state=await context.storageState();
+   return {cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]};
+  }
  }
  private effectiveProfileName(session:LiveSession):string{
   if(session.profileName&&PROFILE_NAME_RE.test(session.profileName))return session.profileName;
@@ -763,24 +829,31 @@ export class BrowserManager{
  private profileStatePath(name:string):string{
   return path.join(this.profilesDir,`${normalizeProfileName(name)}.json`);
  }
- private mergeStorageStates(existing:BrowserStorageState,incoming:BrowserStorageState):BrowserStorageState{
+ private mergeStorageStates(existing:BrowserStorageState,incoming:BrowserStorageState,visitedHosts?:Set<string>):BrowserStorageState{
+  const hosts=visitedHosts??new Set<string>();
   const cookieMap=new Map<string,BrowserCookie>();
-  for(const c of existing.cookies)cookieMap.set(`${c.domain}\0${c.path}\0${c.name}`,c);
+  for(const c of existing.cookies){
+   // Domains visited in this session are replaced authoritatively by incoming cookies so explicit logouts propagate cleanly.
+   if(this.cookieMatchesHosts(c.domain,hosts))continue;
+   cookieMap.set(`${c.domain}\0${c.path}\0${c.name}`,c);
+  }
   for(const c of incoming.cookies)cookieMap.set(`${c.domain}\0${c.path}\0${c.name}`,c);
-  const originMap=new Map<string,Map<string,string>>();
+  const originMap=new Map<string,{localStorage:Map<string,string>;indexedDB?:unknown[]}>();
   for(const item of existing.origins??[]){
    if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage))continue;
+   if(this.originMatchesHosts(item.origin,hosts))continue;
    const entries=new Map<string,string>();
    for(const kv of item.localStorage)if(kv&&typeof kv.name==='string'&&typeof kv.value==='string')entries.set(kv.name,kv.value);
-   if(entries.size)originMap.set(item.origin,entries);
+   if(entries.size||Array.isArray(item.indexedDB)&&item.indexedDB.length)originMap.set(item.origin,{localStorage:entries,...(Array.isArray(item.indexedDB)?{indexedDB:item.indexedDB}:{})});
   }
   for(const item of incoming.origins??[]){
    if(!item||typeof item.origin!=='string'||!Array.isArray(item.localStorage))continue;
-   const entries=originMap.get(item.origin)??new Map<string,string>();
-   for(const kv of item.localStorage)if(kv&&typeof kv.name==='string'&&typeof kv.value==='string')entries.set(kv.name,kv.value);
-   if(entries.size)originMap.set(item.origin,entries);
+   const cur=originMap.get(item.origin)??{localStorage:new Map<string,string>()};
+   for(const kv of item.localStorage)if(kv&&typeof kv.name==='string'&&typeof kv.value==='string')cur.localStorage.set(kv.name,kv.value);
+   if(Array.isArray(item.indexedDB))cur.indexedDB=item.indexedDB;
+   if(cur.localStorage.size||(cur.indexedDB&&cur.indexedDB.length))originMap.set(item.origin,cur);
   }
-  const origins=[...originMap.entries()].map(([origin,entries])=>({origin,localStorage:[...entries.entries()].map(([name,value])=>({name,value}))}));
+  const origins=[...originMap.entries()].map(([origin,cur])=>({origin,localStorage:[...cur.localStorage.entries()].map(([name,value])=>({name,value})),...(cur.indexedDB?{indexedDB:cur.indexedDB}:{})}));
   return {cookies:[...cookieMap.values()],origins};
  }
  private async readProfileState(name:string):Promise<BrowserStorageState|null>{
@@ -797,10 +870,28 @@ export class BrowserManager{
   const safe=normalizeProfileName(name);
   await ensurePrivateDirectory(this.profilesDir,t('runtime.profileDirectory'));
   const file=this.profileStatePath(safe);
-  const serialized=JSON.stringify({cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]})+'\n';
+  const serialized=await this.encodeStoragePayload(state);
   await this.atomicPrivate(file,serialized);
   if(safe===DEFAULT_PROFILE_NAME)await this.atomicPrivate(this.sharedStatePath,serialized).catch(()=>{});
   return file;
+ }
+ private async clearSessionStorage(session:LiveSession):Promise<void>{
+  if(session.status!=='running'||!session.context)return;
+  if(typeof session.context.clearCookies==='function')await session.context.clearCookies();
+  for(const page of session.pages.values()){
+   if(page.isClosed())continue;
+   await page.evaluate('(()=>{try{localStorage.clear();sessionStorage.clear();}catch{}})()').catch(()=>{});
+  }
+  session.profileOrigins.clear();
+  session.visitedHosts.clear();
+ }
+ private async reloadActiveHttpPage(session:LiveSession):Promise<boolean>{
+  if(session.status!=='running')return false;
+  const page=this.activePage(session);
+  if(!page||page.isClosed())return false;
+  const url=page.url();
+  if(!url||!/^https?:/i.test(url))return false;
+  try{await page.reload({waitUntil:'domcontentloaded'});return true;}catch{return false;}
  }
  private async applyOriginsToContext(session:LiveSession,context:BrowserContext,origins:BrowserStorageState['origins']):Promise<void>{
   session.profileOrigins.clear();
@@ -838,10 +929,9 @@ export class BrowserManager{
   const profileName=this.effectiveProfileName(session);
   if(profileName===ISOLATED_PROFILE_NAME)return null;
   if(session.status!=='running'||!session.context||typeof session.context.storageState!=='function')return null;
-  const raw=await session.context.storageState();
-  const incoming:BrowserStorageState={cookies:this.sanitizeCookies(raw.cookies),origins:Array.isArray(raw.origins)?raw.origins:[]};
+  const incoming=await this.captureStorageState(session.context);
   const existing=(await this.readProfileState(profileName).catch(()=>null))??{cookies:[],origins:[]};
-  const merged=this.mergeStorageStates(existing,incoming);
+  const merged=this.mergeStorageStates(existing,incoming,session.visitedHosts);
   await this.writeProfileState(profileName,merged);
   // Hot-sync newly acquired cookies to other running workspaces bound to the same profile.
   if(incoming.cookies.length){
@@ -877,11 +967,10 @@ export class BrowserManager{
   safeId(workspaceId);
   const session=this.session(workspaceId);
   if(session.status!=='running'||!session.context||typeof session.context.storageState!=='function')throw new Error(t('serverError.startFirst'));
-  const state=await session.context.storageState();
-  const payload:BrowserStorageState={cookies:this.sanitizeCookies(state.cookies),origins:Array.isArray(state.origins)?state.origins:[]};
+  const payload=await this.captureStorageState(session.context);
   const targetProfile=this.effectiveProfileName(session)===ISOLATED_PROFILE_NAME?DEFAULT_PROFILE_NAME:this.effectiveProfileName(session);
   const existing=(await this.readProfileState(targetProfile).catch(()=>null))??{cookies:[],origins:[]};
-  const merged=this.mergeStorageStates(existing,payload);
+  const merged=this.mergeStorageStates(existing,payload,session.visitedHosts);
   const savedPath=await this.writeProfileState(targetProfile,merged);
   return {path:savedPath,cookieCount:merged.cookies.length,originCount:merged.origins?.length??0};
  }
@@ -908,7 +997,7 @@ export class BrowserManager{
   }
   return {importedCookies:state.cookies.length,importedOrigins:state.origins?.length??0};
  }
- async listProfiles(workspaceId?:string):Promise<{activeProfile:string|null;profileMode:ProfileMode;profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;activeInWorkspaces:string[]}>}>{
+ async listProfiles(workspaceId?:string):Promise<{activeProfile:string|null;forkedFrom:string|null;profileMode:ProfileMode;encrypted:boolean;profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;encrypted:boolean;activeInWorkspaces:string[]}>}>{
   const names=new Set<string>([DEFAULT_PROFILE_NAME,ISOLATED_PROFILE_NAME]);
   for(const entry of await readdir(this.profilesDir,{withFileTypes:true}).catch(()=>[])){
    if(entry.isFile()&&entry.name.endsWith('.json')){
@@ -917,27 +1006,32 @@ export class BrowserManager{
    }
   }
   for(const s of this.sessions.values())names.add(this.effectiveProfileName(s));
-  const profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;activeInWorkspaces:string[]}>=[];
+  const encryptionActive=!this.profileEncryptionDisabled();
+  const profiles:Array<{name:string;cookieCount:number;originCount:number;updatedAt:number|null;encrypted:boolean;activeInWorkspaces:string[]}>=[];
   for(const name of [...names].sort((a,b)=>a===DEFAULT_PROFILE_NAME?-1:b===DEFAULT_PROFILE_NAME?1:a===ISOLATED_PROFILE_NAME?1:b===ISOLATED_PROFILE_NAME?-1:a.localeCompare(b))){
-   let cookieCount=0,originCount=0,updatedAt:number|null=null;
+   let cookieCount=0,originCount=0,updatedAt:number|null=null,fileEncrypted=encryptionActive;
    if(name!==ISOLATED_PROFILE_NAME){
     try{
+     const p=this.profileStatePath(name);
+     const rawCheck=await readPrivateJson(p,10*1024*1024).catch(()=>null) as Record<string,unknown>|null;
+     if(rawCheck)fileEncrypted=rawCheck.encrypted===true;
      const state=await this.readProfileState(name);
      if(state){
       cookieCount=state.cookies.length;originCount=state.origins?.length??0;
-      const p=this.profileStatePath(name);
       const info=await stat(p).catch(()=>stat(this.sharedStatePath));
       updatedAt=Math.round(info.mtimeMs);
      }
     }catch{}
-   }
+   }else{fileEncrypted=false;}
    const activeInWorkspaces=[...this.sessions.values()].filter(s=>s.status==='running'&&!s.stopping&&this.effectiveProfileName(s)===name).map(s=>s.workspaceId);
-   profiles.push({name,cookieCount,originCount,updatedAt,activeInWorkspaces});
+   profiles.push({name,cookieCount,originCount,updatedAt,encrypted:fileEncrypted,activeInWorkspaces});
   }
-  const activeProfile=workspaceId?this.effectiveProfileName(this.session(workspaceId)):null;
-  return {activeProfile,profileMode:this.profileMode,profiles};
+  const activeSession=workspaceId?this.session(workspaceId):null;
+  const activeProfile=activeSession?this.effectiveProfileName(activeSession):null;
+  const forkedFrom=activeSession?activeSession.forkedFrom:null;
+  return {activeProfile,forkedFrom,profileMode:this.profileMode,encrypted:encryptionActive,profiles};
  }
- async manageProfile(workspaceId:string,input:{action:string;name?:string},source:BrowserActivity['source']='manual'):Promise<Record<string,unknown>>{
+ async manageProfile(workspaceId:string,input:{action:string;name?:string;reload?:boolean},source:BrowserActivity['source']='manual'):Promise<Record<string,unknown>>{
   safeId(workspaceId);
   const session=this.session(workspaceId);
   await this.load(session);
@@ -955,15 +1049,9 @@ export class BrowserManager{
     if(previousProfile!==ISOLATED_PROFILE_NAME&&previousProfile!==targetName&&session.status==='running'){
      await this.syncProfileFromSession(session).catch(()=>{});
     }
-    if(session.status==='running'&&session.context){
-     if(typeof session.context.clearCookies==='function')await session.context.clearCookies();
-     for(const page of session.pages.values()){
-      if(page.isClosed())continue;
-      await page.evaluate('(()=>{try{localStorage.clear();sessionStorage.clear();}catch{}})()').catch(()=>{});
-     }
-     session.profileOrigins.clear();
-    }
+    await this.clearSessionStorage(session);
     session.profileName=targetName;
+    session.forkedFrom=null;
     let importedCookies=0,importedOrigins=0;
     if(targetName!==ISOLATED_PROFILE_NAME){
      const targetState=await this.readProfileState(targetName);
@@ -979,24 +1067,46 @@ export class BrowserManager{
      }
     }
     await this.persist(session);
+    const reloaded=input.reload!==false?await this.reloadActiveHttpPage(session):false;
     this.invalidateView(session);
     await this.finishActivity(session,activityId,false,session.activeId);
-    return {ok:true,previousProfile,activeProfile:targetName,importedCookies,importedOrigins};
+    return {ok:true,previousProfile,activeProfile:targetName,forkedFrom:null,importedCookies,importedOrigins,reloaded};
+   }
+   if(action==='fork'){
+    const sourceName=input.name?normalizeProfileName(input.name):DEFAULT_PROFILE_NAME;
+    if(sourceName===ISOLATED_PROFILE_NAME)throw new Error('Cannot fork from "isolated" profile.');
+    const previousProfile=this.effectiveProfileName(session);
+    if(previousProfile!==ISOLATED_PROFILE_NAME&&session.status==='running'){
+     await this.syncProfileFromSession(session).catch(()=>{});
+    }
+    const sourceState=await this.readProfileState(sourceName);
+    await this.clearSessionStorage(session);
+    session.profileName=ISOLATED_PROFILE_NAME;
+    session.forkedFrom=sourceName;
+    let importedCookies=0,importedOrigins=0;
+    if(sourceState){
+     if(session.status==='running'&&session.context){
+      if(sourceState.cookies.length&&typeof session.context.addCookies==='function')await session.context.addCookies(sourceState.cookies);
+      await this.applyOriginsToContext(session,session.context,sourceState.origins);
+     }
+     importedCookies=sourceState.cookies.length;
+     importedOrigins=sourceState.origins?.length??0;
+    }
+    await this.persist(session);
+    const reloaded=input.reload!==false?await this.reloadActiveHttpPage(session):false;
+    this.invalidateView(session);
+    await this.finishActivity(session,activityId,false,session.activeId);
+    return {ok:true,previousProfile,activeProfile:ISOLATED_PROFILE_NAME,forkedFrom:sourceName,importedCookies,importedOrigins,reloaded};
    }
    if(action==='clear'){
     const activeProfile=this.effectiveProfileName(session);
-    if(session.status==='running'&&session.context){
-     if(typeof session.context.clearCookies==='function')await session.context.clearCookies();
-     for(const page of session.pages.values()){
-      if(page.isClosed())continue;
-      await page.evaluate('(()=>{try{localStorage.clear();sessionStorage.clear();}catch{}})()').catch(()=>{});
-     }
-     session.profileOrigins.clear();
-    }
+    await this.clearSessionStorage(session);
     if(activeProfile!==ISOLATED_PROFILE_NAME)await this.writeProfileState(activeProfile,{cookies:[],origins:[]});
+    session.forkedFrom=null;
+    const reloaded=input.reload!==false?await this.reloadActiveHttpPage(session):false;
     this.invalidateView(session);
     await this.finishActivity(session,activityId,false,session.activeId);
-    return {ok:true,clearedProfile:activeProfile};
+    return {ok:true,clearedProfile:activeProfile,reloaded};
    }
    if(action==='delete'){
     const targetName=normalizeProfileName(input.name);
@@ -1069,7 +1179,7 @@ export class BrowserManager{
   // Titles and the viewport are read in parallel, each with its own time limit, so a page stuck in a script cannot hold up polling.
   const [tabs,size]=await Promise.all([Promise.all([...session.pages.entries()].filter(([,page])=>!page.isClosed()).map(async([id,page])=>{const title=await this.pageTitle(session,id,page),saved=session.pageState.get(id);if(saved)saved.title=title;return {id,title,url:withoutCredentials(page.url()),active:id===session.activeId,pinned:saved?.pinned??false};})),active&&!session.dialog?this.viewport(active,session):null]);
   const selected=tabs.find(tab=>tab.active);if(size){session.width=size.width;session.height=size.height;}
-  return {workspaceId,status:session.status,title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
+  return {workspaceId,status:session.status,title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,profileName:this.effectiveProfileName(session),forkedFrom:session.forkedFrom,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
  }
  async frame(workspaceId:string,after?:string|null,quality:BrowserFrameQuality='balanced',options:FrameLimits&{sessionRevision?:string;viewerId?:string}={}):Promise<BrowserFrameResult>{
   const session=this.session(workspaceId);if(options.viewerId){session.viewers.set(options.viewerId,this.now());if(session.viewers.size>200)this.viewerCount(session);if(session.viewers.size>200)session.viewers.delete(session.viewers.keys().next().value!);}if(session.resizing)await session.resizing.catch(()=>{});await this.syncPages(session);const page=this.activePage(session);if(session.status!=='running'||!page||session.dialog)return this.frameResult(workspaceId,null,options.sessionRevision);await this.refreshDocumentRevision(session,page);

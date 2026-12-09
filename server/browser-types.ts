@@ -54,6 +54,7 @@ export interface BrowserCookie {
 export interface BrowserStorageOrigin {
   origin:string;
   localStorage:Array<{name:string;value:string}>;
+  indexedDB?:unknown[];
 }
 export interface BrowserStorageState {
   cookies:BrowserCookie[];
@@ -66,7 +67,7 @@ export interface BrowserContext {
   newCDPSession(page:BrowserPage|BrowserFrame):Promise<BrowserCDPSession>;
   setDefaultTimeout(timeout:number):void;
   setDefaultNavigationTimeout(timeout:number):void;
-  storageState?():Promise<BrowserStorageState>;
+  storageState?(options?:{indexedDB?:boolean}):Promise<BrowserStorageState>;
   addCookies?(cookies:BrowserCookie[]):Promise<void>;
   clearCookies?():Promise<void>;
   addInitScript?(script:string|((arg:any)=>unknown),arg?:any):Promise<void>;

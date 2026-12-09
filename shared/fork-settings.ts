@@ -93,3 +93,36 @@ export const applySharedStateRpc = defineRpc({
     importedOrigins: z.number().int().min(0),
   }),
 });
+
+export const browserProfileInfoSchema = z.object({
+  name: z.string(),
+  cookieCount: z.number().int().min(0),
+  originCount: z.number().int().min(0),
+  updatedAt: z.number().nullable(),
+  encrypted: z.boolean().optional(),
+  activeInWorkspaces: z.array(z.string()),
+});
+
+export const profileManageRpc = defineRpc({
+  name: 'browser.profile.manage',
+  input: z.object({
+    workspaceId: workspaceIdSchema,
+    action: z.enum(['list', 'current', 'switch', 'fork', 'clear', 'delete']).default('list'),
+    name: z.string().max(64).optional(),
+    reload: z.boolean().optional(),
+  }),
+  output: z.object({
+    ok: z.boolean().optional(),
+    activeProfile: z.string().nullable().optional(),
+    previousProfile: z.string().nullable().optional(),
+    forkedFrom: z.string().nullable().optional(),
+    profileMode: profileModeSchema.optional(),
+    encrypted: z.boolean().optional(),
+    importedCookies: z.number().int().min(0).optional(),
+    importedOrigins: z.number().int().min(0).optional(),
+    reloaded: z.boolean().optional(),
+    clearedProfile: z.string().optional(),
+    deletedProfile: z.string().optional(),
+    profiles: z.array(browserProfileInfoSchema).optional(),
+  }),
+});

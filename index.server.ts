@@ -3,7 +3,7 @@ import { BUILTIN_CATALOGS } from './server/locales';
 import { registerClientChunks } from "./server/ui-chunk";
 import type { PluginServerContext, PluginHandlerContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
-import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
+import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, profileManageRpc, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
 import { frameStreamSubscription } from './shared/screencast';
 import { browserActivitySubscription } from './shared/workspace-tabs';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
@@ -119,6 +119,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  handle(storageStateStatusRpc,async()=>manager.sharedStateStatus());
  handle(saveSharedStateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return manager.saveSharedState(workspaceId);});
  handle(applySharedStateRpc,async({workspaceId,sourcePath},{paseo})=>{await validate(paseo,workspaceId);return manager.applySharedState(workspaceId,sourcePath);});
+ handle(profileManageRpc,async({workspaceId,action,name,reload},{paseo})=>{await validate(paseo,workspaceId);return manager.manageProfile(workspaceId,{action,name,reload},'manual');});
  (server.handle as unknown as (contract:typeof browserActivitySubscription,handler:(input:Record<string,never>,ctx:{push:(event:{workspaceId:string;generation:number;autoOpenTab:RuntimeSettingsValues['autoOpenTab']})=>Promise<void>;signal:AbortSignal})=>void)=>void)(browserActivitySubscription,(_input,{push,signal})=>{
   if(typeof manager.onAgentActivity!=='function')return;
   const unsub=manager.onAgentActivity(({workspaceId,generation})=>{

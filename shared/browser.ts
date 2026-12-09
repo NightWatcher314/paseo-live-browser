@@ -26,6 +26,8 @@ export const sessionSchema = z.object({
   // A viewer the server no longer remembers must number its live input batches above this (browser.input refuses the rest).
   inputSeqFloor:z.number().int().min(0).optional(),devicePreset:z.enum(['desktop','iphone','pixel','ipad','custom']).optional(),viewerCount:z.number().optional(),dialog:dialogSchema.nullable().optional(),
   agentAvailability:z.enum(['available','unavailable','unknown']).optional(),
+  profileName:z.string().optional(),
+  forkedFrom:z.string().nullable().optional(),
 });
 // cwd is no longer sent (0.9.2); it stays optional so a client still parses an older server's reply.
 export const workspaceSchema = z.object({id:workspaceIdSchema,title:z.string(),cwd:z.string().optional(),projectId:z.string().nullable().optional(),projectTitle:z.string().optional()});

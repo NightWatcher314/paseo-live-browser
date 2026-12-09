@@ -9,6 +9,7 @@ import {
   actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, portsRpc, servicesRpc, stopOrphanRpc, readPageRpc, startRpc, stateRpc,
   type BrowserAction, type BrowserAgentPort, type BrowserInputEvent, type BrowserService, type BrowserTarget, type BrowserFrameQuality as FrameQuality, type BrowserFrameResult, type BrowserOverviewItem, type BrowserProfile, type BrowserReading, type BrowserSession, type BrowserWorkspace,
 } from '../shared/browser';
+import { profileManageRpc } from '../shared/fork-settings';
 import type { FrameStreamEvent, FrameStreamInput } from '../shared/screencast';
 import { bindInput, contextHolds, editDraft, emptyDraft, followBatch, frameInScope, frameMatchesSession, sameTarget, type InputRequest } from './input-target';
 import { dropAll, droppedMessage, enqueueInput, nextInputSeq, settleBatch, splitText, takeBatch, type QueuedInput } from './input-queue';
@@ -29,12 +30,12 @@ import { SwipeShield } from './swipe-shield';
 import { Ping } from './motion';
 import { PORTS_POLL_MS, mergePorts, portsRequest, type PortsData } from './agent-ports-model';
 import type { AgentPortsView } from './agent-ports';
-import { ActivitySheet, AgentSheet, DialogSheet, OrphansSheet, DiagnosticsSheet, PageTabsSheet, ReadingSheet, ResourcesSheet, ServicesSheet, StopSheet, TakeoverSheet, ViewSheet, WorkspacePickerSheet, qualityLabel, type FrameMetrics, type TakeoverAction } from './tools';
+import { ActivitySheet, AgentSheet, DialogSheet, OrphansSheet, DiagnosticsSheet, PageTabsSheet, ProfileSheet, ReadingSheet, ResourcesSheet, ServicesSheet, StopSheet, TakeoverSheet, ViewSheet, WorkspacePickerSheet, qualityLabel, type FrameMetrics, type ProfileItemView, type TakeoverAction } from './tools';
 
 type Theme = PluginSurfaceProps['theme'];
 type Frame = NonNullable<BrowserFrameResult['frame']>;
 type PageCheck = { name: string; status: 'ok' | 'warning' | 'error'; detail: string };
-type SheetName = 'menu' | 'tabs' | 'view' | 'reading' | 'diagnostics' | 'activity' | 'resources' | 'agent' | 'stop' | 'dialog' | 'orphans' | 'services' | 'takeover';
+type SheetName = 'menu' | 'tabs' | 'view' | 'reading' | 'diagnostics' | 'profile' | 'activity' | 'resources' | 'agent' | 'stop' | 'dialog' | 'orphans' | 'services' | 'takeover';
 export type FrameStreamSubscriber = (
   input: FrameStreamInput,
   onEvent: (event: FrameStreamEvent) => void,
@@ -181,6 +182,11 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const sendInput = useRpc(inputRpc);
   const listServices = useRpc(servicesRpc);
   const listPorts = useRpc(portsRpc);
+  const manageBrowserProfile = useRpc(profileManageRpc);
+  const [profileItems, setProfileItems] = useState<ProfileItemView[]>([]);
+  const [profileEncrypted, setProfileEncrypted] = useState(true);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [session, setSession] = useState<BrowserSession | null>(null);
@@ -553,6 +559,33 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     finally { if (alive.current) setOpeningAgent(false); }
   }
 
+  const refreshProfiles = useCallback(async () => {
+    setProfileError(null);
+    try {
+      const res = await manageBrowserProfile({ workspaceId, action: 'list' });
+      if (!alive.current) return;
+      setProfileItems(res.profiles ?? []);
+      setProfileEncrypted(res.encrypted !== false);
+    } catch (failure) { if (alive.current) setProfileError(errorMessage(failure)); }
+  }, [manageBrowserProfile, workspaceId]);
+
+  useEffect(() => {
+    if (sheet === 'profile') void refreshProfiles();
+  }, [sheet, refreshProfiles]);
+
+  async function runProfileOp(input: { action: 'switch' | 'fork' | 'clear' | 'delete'; name?: string; reload?: boolean }) {
+    setProfileBusy(true); setProfileError(null);
+    try {
+      await manageBrowserProfile({ workspaceId, ...input });
+      const next = await readState({ workspaceId });
+      if (!alive.current) return;
+      updateSession(next);
+      void refreshFrame(true);
+      await refreshProfiles();
+    } catch (failure) { if (alive.current) setProfileError(errorMessage(failure)); }
+    finally { if (alive.current) setProfileBusy(false); }
+  }
+
   async function inspectPage() {
     if (actionBusyRef.current) return;
     actionBusyRef.current = true; setBusy(t("browserUi.checkingTheCurrentPage")); setBusyKind('diagnostics'); setError(null);
@@ -898,6 +931,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     menu.push({ key: 'reading', label: t("browserUi.readPage"), icon: 'BookOpenText', tone: 'indigo', disabled: !running, onPress: () => setSheet('reading') });
     menu.push({ key: 'diagnostics', label: t("browserUi.pageDiagnostics"), icon: 'Stethoscope', tone: 'green', onPress: () => setSheet('diagnostics') });
   }
+  const activeProfileLabel = session?.forkedFrom ? `${session.forkedFrom}*` : (session?.profileName || 'default');
+  menu.push({ key: 'profile', label: t("browserUi.browserProfile"), icon: 'User', tone: 'blue', hint: activeProfileLabel, onPress: () => setSheet('profile') });
   menu.push({ key: 'activity', label: t("browserUi.activity"), icon: 'History', tone: 'pink', onPress: () => setSheet('activity') });
   menu.push({ key: 'orphans', label: t("browserUi.orphanedBrowsers"), icon: 'MonitorOff', tone: 'amber', onPress: () => setSheet('orphans') });
   menu.push({ key: 'resources', label: t("browserUi.resourcesAndRecovery"), icon: 'HardDrive', tone: 'gray', onPress: () => setSheet('resources') });
@@ -1005,6 +1040,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
           {reload}
           <View style={{ width: space.xs }} />
           {addressField}
+          <Button theme={theme} label={activeProfileLabel} icon={session?.forkedFrom ? 'GitFork' : 'User'} size="sm" variant="ghost" testID="server-browser-profile-button" onPress={() => setSheet('profile')} />
           {tabsButton}
           {keyboardButton}
           {modeSwitch}
@@ -1075,6 +1111,12 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       onRun={() => { void extractPage(); }} canRun={running && !busy} busy={!!busy && busyKind === 'reading'} reading={reading} error={readingError} /> : null}
     {present('diagnostics') ? <DiagnosticsSheet theme={theme} open={sheet === 'diagnostics'} onClose={() => setSheet((current) => current === 'diagnostics' ? null : current)} health={session?.health ?? null} checks={pageChecks} onRun={() => { void inspectPage(); }} canRun={running && !busy}
       busy={!!busy && busyKind === 'diagnostics'} manual={session?.mode === 'manual'} onTakeOver={() => { setSheet(null); setMode('manual'); }} /> : null}
+    {present('profile') ? <ProfileSheet theme={theme} open={sheet === 'profile'} onClose={() => setSheet((current) => current === 'profile' ? null : current)}
+      activeProfile={session?.profileName || 'default'} forkedFrom={session?.forkedFrom ?? null} encrypted={profileEncrypted} items={profileItems} busy={profileBusy} error={profileError}
+      onSwitch={(name) => { void runProfileOp({ action: 'switch', name, reload: true }); }}
+      onFork={(sourceName) => { void runProfileOp({ action: 'fork', name: sourceName, reload: true }); }}
+      onClear={() => { void runProfileOp({ action: 'clear', reload: true }); }}
+      onDelete={(name) => { void runProfileOp({ action: 'delete', name }); }} /> : null}
     {present('activity') ? <ActivitySheet theme={theme} open={sheet === 'activity'} onClose={() => setSheet((current) => current === 'activity' ? null : current)} session={session} /> : null}
     {present('resources') ? <ResourcesSheet theme={theme} open={sheet === 'resources'} onClose={() => setSheet((current) => current === 'resources' ? null : current)} session={session} uptimeSeconds={uptimeSeconds} manual={!!manual && frameLive} agentMode={session?.mode !== 'manual'} failure={session?.runtime?.lastFailure ? errorMessage(session.runtime.lastFailure) : null}
       onAutoRecover={(value) => { void perform({ kind: 'settings', settings: { autoRecover: value } }).then((done) => { if (done) toast.show(value ? t("browserUi.automaticRecoveryEnabled") : t("browserUi.automaticRecoveryDisabled")); }); }}
