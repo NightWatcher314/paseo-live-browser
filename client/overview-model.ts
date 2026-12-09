@@ -45,7 +45,10 @@ export function pageLocation(value: string): string {
 }
 /** Compact page identity for meta lines: host and path without scheme, query or fragment. */
 export function pageHost(value: string | null | undefined): string {
-  if (!value || value === 'about:blank') return t("browserOverview.localDemoPage");
+  // i18n-ignore: legacy persisted demo-page marker.
+  if (!value || value === 'about:blank' || value === '本地体验页') return t("browserOverview.localDemoPage");
+  // i18n-ignore: legacy persisted page-location marker.
+  if (value === '本地页面') return t("browserOverview.localPage");
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return t("browserOverview.localPage");

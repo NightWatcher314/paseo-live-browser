@@ -47,12 +47,12 @@ test('slow changed frames lower the requested quality one step at a time and qui
 });
 
 test('poll delay keeps the chosen cadence, backs off while idle and never outruns the link',()=>{
-  assert.equal(frameDelay(initialPacing,'sharp'),1200);
-  assert.equal(frameDelay(initialPacing,'smooth'),250);
+  assert.equal(frameDelay(initialPacing,'sharp'),300);
+  assert.equal(frameDelay(initialPacing,'smooth'),120);
   assert.equal(frameDelay({duration:900,unchanged:0},'smooth'),1800,'frames wait for twice the observed round trip');
   const idle=[0,1,2,3,4,5,9,20].map(unchanged=>frameDelay({duration:40,unchanged},'sharp'));
-  assert.deepEqual(idle,[1200,1200,1800,2400,3000,3600,6000,6000]);
-  assert.equal(frameDelay({duration:3000,unchanged:20},'sharp'),8000,'idle backoff is capped at 8 s');
+  assert.deepEqual(idle,[300,300,300,300,450,600,1200,1500]);
+  assert.equal(frameDelay({duration:3000,unchanged:20},'sharp'),3000,'idle backoff is capped at 3 s');
   assert.equal(frameDelay({duration:3000,unchanged:20},'sharp',true),1000,'recovery is watched every second');
   const failed=run([{latency:30000,changed:false,failed:true}]);
   assert.equal(failed.unchanged,3,'a failed poll backs off like an idle page');

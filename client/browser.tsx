@@ -46,6 +46,8 @@ type ScreenProps = PluginSurfaceProps & {
   profiles: BrowserProfile[];
   /** Phone-style chrome: one top row, navigation in a bottom bar while in manual control. */
   compactChrome: boolean;
+  /** Embedded inside a single workspace tab: hide the cross-workspace switcher row to reclaim vertical space. */
+  singleWorkspace?: boolean;
 };
 const noItems: BrowserOverviewItem[] = [];
 
@@ -123,7 +125,7 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; o
     stale={overview.stale} active={overview.active} pending={overview.isFetching} checkedAt={overview.data?.checkedAt} onRefresh={refresh} onOpenOrphans={() => setOrphanOpen(true)} />;
   else if (workspaceId) content = <BrowserScreen key={`${props.host.id}:${workspaceId}`} {...props} workspaceId={workspaceId} workspaceTitle={workspace.title} workspace={workspace}
     overviewItem={overviewItem} overviewItems={items} onSelectWorkspace={select} onOpenOverview={openOverview} onPickWorkspace={pickWorkspace}
-    profiles={options.data?.profiles ?? []} compactChrome={compact || shortWindow} />;
+    profiles={options.data?.profiles ?? []} compactChrome={compact || shortWindow} singleWorkspace={!!props.fixedWorkspaceId} />;
   else if (failure) content = <BrowserSkeleton theme={theme} compact={compact}><Banner theme={theme} tone="danger" message={errorMessage(failure)} action={{ label: t("browserUi.retry"), onPress: refresh }} /></BrowserSkeleton>;
   else if (!loading && !workspaces.length) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.noWorkspacesYet")} message={t("browserUi.openAProjectInPaseoToStart")} />;
   else content = <BrowserSkeleton theme={theme} compact={compact} />;
@@ -149,7 +151,7 @@ function StandaloneOrphans({ theme, hostId, onClose }: { theme: Theme; hostId: s
 export function ServerBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void }) { return <BrowserShell key={props.host.id} {...props} />; }
 export function ServerBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
 
-function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, profiles, compactChrome }: ScreenProps) {
+function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, profiles, compactChrome, singleWorkspace }: ScreenProps) {
   const readState = useRpc(stateRpc);
   const start = useRpc(startRpc);
   const capture = useRpc(frameRpc);
@@ -396,7 +398,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       const cycleStarted = Date.now();
       await refreshRef.current();
       const targetInterval = frameDelay(pacingRef.current, qualityRef.current, sessionRef.current?.status === 'recovering');
-      if (!cancelled) timer = setTimeout(next, Math.max(100, targetInterval - (Date.now() - cycleStarted)));
+      if (!cancelled) timer = setTimeout(next, Math.max(60, targetInterval - (Date.now() - cycleStarted)));
     };
     timer = setTimeout(next, frameTargetMs[quality]);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -819,13 +821,14 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
         {modeSwitch}
         {moreButton}
       </View> : <>
-        <View testID="server-browser-agent-toolbar" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm }}>
+        {!singleWorkspace ? <View testID="server-browser-agent-toolbar" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm }}>
           <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="server-browser-workspace-picker" onPress={onOpenOverview} />
           <BrowserAgentTabs theme={theme} groups={tabGroups} selectedWorkspaceId={workspaceId} onSelect={onSelectWorkspace} />
           <IconButton theme={theme} icon="Plus" label={t("browserUi.openAnotherWorkspaceSBrowser")} size="sm" testID="server-browser-workspace-add" onPress={onPickWorkspace} />
           {!!session?.agentId && !!navigation && <Button theme={theme} label={session.agentAvailability === 'unavailable' ? t("browserUi.reconnectAgent") : t("browserUi.openAgent")} icon="Bot" size="sm" variant="ghost" tone={controlLooks.agent.hue} busy={openingAgent} accessibilityLabel={t("browserUi.openLinkedAgent2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) })} testID="server-browser-identity-open-agent" onPress={() => { void openConnectedAgent(); }} />}
-        </View>
-        <View testID="server-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, borderTopWidth: hairline, borderTopColor: colors.border }}>
+        </View> : null}
+        <View testID="server-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
+          {singleWorkspace ? <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="server-browser-workspace-picker" onPress={onOpenOverview} /> : null}
           {back}
           <IconButton theme={theme} icon="ArrowRight" label={t("browserUi.forward")} size="sm" disabled={!navigable} testID="server-browser-forward" onPress={() => navigateOrTakeOver({ kind: 'forward' }, t("browserUi.goingForward"))} />
           {reload}

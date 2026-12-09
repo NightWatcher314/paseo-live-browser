@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.13.5",
   "scripts": {
+    "build:chunks": "node scripts/build-client-chunks.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --require ./tests/text-loader.cjs --import ./tests/i18n-setup.ts --test tests/*.test.ts",
     "test:ui": "playwright test --config tests/playwright.config.mjs",

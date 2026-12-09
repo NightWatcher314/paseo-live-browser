@@ -18,6 +18,7 @@ test('page identity for meta lines keeps host and path but never credentials, qu
   assert.equal(pageHost('https://user:pass@example.com:8443/docs/page?token=secret#top'),'example.com:8443/docs/page');
   assert.equal(pageHost('https://example.com/'),'example.com');
   assert.equal(pageHost('about:blank'),'本地体验页');assert.equal(pageHost(''),'本地体验页');assert.equal(pageHost(null),'本地体验页');
+  assert.equal(pageHost('本地体验页'),'本地体验页');assert.equal(pageHost('本地页面'),'本地页面');
   assert.equal(pageHost('file:///etc/passwd'),'本地页面');
   assert.equal(pageHost('not a url'),'页面地址暂不可用');
   const long=pageHost(`https://example.com/${'a'.repeat(200)}`);

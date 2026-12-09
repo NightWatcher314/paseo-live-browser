@@ -1,12 +1,12 @@
 import type { BrowserFrameQuality } from '../shared/browser';
 
 /** Cadence per chosen quality; the link and idle backoff can only slow it down. */
-export const frameTargetMs: Record<BrowserFrameQuality, number> = { smooth: 250, balanced: 750, sharp: 1200 };
+export const frameTargetMs: Record<BrowserFrameQuality, number> = { smooth: 120, balanced: 200, sharp: 300 };
 const tiers: readonly BrowserFrameQuality[] = ['smooth', 'balanced', 'sharp'];
 /** A changed frame slower than this is saturating a weak (usually relay) link: lower the JPEG quality one step. */
-export const SLOW_FRAME_MS = 1500;
+export const SLOW_FRAME_MS = 2500;
 /** This many consecutive quick changed frames restore one quality step. */
-const FAST_FRAME_MS = 600;
+const FAST_FRAME_MS = 800;
 const RECOVER_AFTER = 4;
 
 export type FramePacing = {
@@ -44,8 +44,8 @@ export function effectiveQuality(chosen: BrowserFrameQuality, pacing: Pick<Frame
  */
 export function frameDelay(pacing: Pick<FramePacing, 'duration' | 'unchanged'>, chosen: BrowserFrameQuality, recovering = false): number {
   if (recovering) return 1000;
-  const idle = pacing.unchanged < 2 ? 1 : Math.min(5, 1 + (pacing.unchanged - 1) * 0.5);
-  return Math.min(8000, Math.max(frameTargetMs[chosen], pacing.duration * 2) * idle);
+  const idle = pacing.unchanged < 4 ? 1 : Math.min(5, 1 + (pacing.unchanged - 3) * 0.5);
+  return Math.min(3000, Math.max(frameTargetMs[chosen], pacing.duration * 2) * idle);
 }
 
 /**

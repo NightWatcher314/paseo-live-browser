@@ -80,7 +80,7 @@ type LiveSession={
 export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
-const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:35,cache:180},balanced:{quality:55,cache:450},sharp:{quality:80,cache:900}};
+const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:55,cache:80},balanced:{quality:75,cache:120},sharp:{quality:90,cache:180}};
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 /** How long a dialog seen by the dialog watch waits for Playwright's own report, and at most for pages still being tracked, before the watch's is shown (watchedDialogOpened). */
 const WATCHED_DIALOG_MS=1000,WATCHED_DIALOG_TRACKING_MS=5000;
@@ -659,6 +659,8 @@ export class BrowserManager{
     const idle=()=>!session.child&&!session.starting&&!session.recoveryTimer&&session.status!=='running';
     if(idle()&&!await this.ownedProcessId(entry.name)&&idle())await unlink(this.metadataPath(entry.name)).catch(()=>{});
     if(!session.desiredRunning||session.status==='running'||session.starting||session.recoveryTimer)continue;
+    const demoOnly=!session.savedTabs.length||session.savedTabs.every(tab=>tab.demo||!tab.url||tab.url==='about:blank');
+    if(demoOnly){session.desiredRunning=false;await this.persist(session).catch(()=>{});continue;}
     session.recoveryAttempts=session.recoveryAttempts.filter(time=>Date.now()-time<300_000);if(session.recoveryAttempts.length>=3){session.status='error';session.error=t('runtime.recentRecoveryLimit');continue;}
     session.status='recovering';pending.push(session);
    }
