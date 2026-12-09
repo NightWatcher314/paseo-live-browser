@@ -4,8 +4,57 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { PluginServerContext } from '@getpaseo/plugin/server';
+import contributeServer from '../index.server';
+import type { BrowserManager } from '../server/browser-manager';
+import { frameStreamSubscription } from '../shared/screencast';
 import { TestBrowserManager } from './manual-action';
 import type { BrowserFrameResult } from '../shared/browser';
+
+test('server browser.frame_stream subscription stays open until signal aborts (regression guard)', async () => {
+  let streamHandler: ((input: any, ctx: { paseo: any; push: (ev: any) => Promise<void>; signal: AbortSignal }) => Promise<void>) | undefined;
+  let streamStarted = false;
+  let streamAborted = false;
+  const server = {
+    handle: (contract: { name: string }, handler: unknown) => {
+      if (contract.name === frameStreamSubscription.name) streamHandler = handler as typeof streamHandler;
+    },
+    on: () => () => {},
+    registerSettings: () => ({ read: async () => ({ status: 'ready', revision: 'r1', values: {} }), subscribe: () => () => {} }),
+    registerProvider: () => {},
+  } as unknown as PluginServerContext;
+  const manager = {
+    streamFrames: (_ws: string, _opts: unknown, _push: unknown, signal: AbortSignal) => {
+      streamStarted = true;
+      signal.addEventListener('abort', () => { streamAborted = true; }, { once: true });
+    },
+    setWorkspaceDirectory: () => {},
+    restore: async () => {},
+    setRuntimeConfig: () => {},
+    close: async () => {},
+  } as unknown as BrowserManager;
+  const directory = { require: async () => ({ id: 'ws-1', cwd: '/tmp', title: 'ws-1' }), list: async () => [], onRestore: () => {} } as any;
+  const cleanup = contributeServer(server, { manager, directory });
+  try {
+    assert.ok(streamHandler);
+    const controller = new AbortController();
+    let settled = false;
+    const promise = streamHandler({ workspaceId: 'ws-1', quality: 'sharp' }, {
+      paseo: {},
+      push: async () => {},
+      signal: controller.signal,
+    }).then(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(streamStarted, true);
+    assert.equal(settled, false, 'subscription handler Promise MUST stay pending until abort so Paseo does not close the stream');
+    controller.abort();
+    await promise;
+    assert.equal(settled, true);
+    assert.equal(streamAborted, true);
+  } finally {
+    await cleanup();
+  }
+});
 
 test('auto-takeover click/scroll/tab, quiet fitStage, and real CDP Page.startScreencast streaming', { timeout: 90_000 }, async () => {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'browser-screencast-ux-'));

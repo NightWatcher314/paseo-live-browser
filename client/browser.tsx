@@ -489,7 +489,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     actionBusyRef.current = true;
     pacingRef.current = { ...pacingRef.current, unchanged: 0 };
     setBusy(label); setBusyKind(action.kind === 'takeover' ? 'takeover' : action.kind === 'mode' ? action.mode : 'other'); setError(null);
-    const invalidates = ['navigate', 'back', 'forward', 'reload', 'demo', 'stop', 'newTab', 'openPort', 'tab', 'closeTab', 'viewport', 'devicePreset', 'restart', 'fitWidth', 'takeover'].includes(action.kind);
+    const lightTakeover = action.kind === 'takeover' && (action.then.kind === 'click' || action.then.kind === 'scroll');
+    const invalidates = !lightTakeover && ['navigate', 'back', 'forward', 'reload', 'demo', 'stop', 'newTab', 'openPort', 'tab', 'closeTab', 'viewport', 'devicePreset', 'restart', 'fitWidth', 'takeover'].includes(action.kind);
     const addressed = action.kind === 'navigate' || (action.kind === 'takeover' && action.then.kind === 'navigate');
     if (invalidates) { clearFrame(); setReading(null); setPageChecks(null); }
     try {
@@ -498,7 +499,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       updateSession(value);
       if (addressed) { addressDraft.current = emptyDraft(); setAddress(value.url); }
       else if (invalidates && !addressDraft.current.dirty) setAddress(value.url);
-      if (value.status === 'running') await refreshFrame(true);
+      if (value.status === 'running' && !streamActiveRef.current) await refreshFrame(true);
       return true;
     } catch (failure) {
       if (alive.current) { clearFrame(); setError(errorMessage(failure)); await refreshFrame(true); }
@@ -621,8 +622,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       // Every key that did not reach the page is reported, a page dialog included; nothing is replayed later.
       const message = droppedMessage(dropped, result.status === 'blocked' ? 'dialog' : 'page');
       if (message) reportLoss(message);
-      // Show what the input did, or the page it no longer fits.
-      void refreshRef.current(true);
+      // Show what the input did, or the page it no longer fits (skip blocking screenshot when screencast is live).
+      if (!streamActiveRef.current) void refreshRef.current(true);
     }).catch((failure) => {
       liveInFlightTarget.current = null;
       if (!alive.current) return;

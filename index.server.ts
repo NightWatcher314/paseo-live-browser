@@ -134,6 +134,11 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   manager.streamFrames(input.workspaceId,{quality:input.quality??'sharp',maxWidth:input.maxWidth,maxHeight:input.maxHeight,viewerId:input.viewerId},async(event)=>{
    if(!signal.aborted)await push(event).catch(()=>{});
   },signal);
+  // Paseo closes an async subscription handler as soon as its returned Promise settles; keep it alive until abort.
+  await new Promise<void>(resolve=>{
+   if(signal.aborted){resolve();return;}
+   signal.addEventListener('abort',()=>resolve(),{once:true});
+  });
  });
  // Orphan cleanup deliberately bypasses require(): an archived workspace has no normal panel entry.
  handle(orphanRpc,async(_input,{paseo})=>({items:await manager.listOrphans((await directory.list(paseo)).map(item=>item.id))}));

@@ -12,6 +12,7 @@ type ClientWithSubscribe = PluginClientContext & {
     contract: typeof frameStreamSubscription,
     input: FrameStreamInput,
     onEvent: (event: FrameStreamEvent) => void,
+    options?: { onClosed?: (info: { error?: Error }) => void },
   ) => (() => void) & { ready?: Promise<void> };
 };
 
@@ -27,7 +28,7 @@ function createSurfaces(client: PluginClientContext, extras?: ChunkExtras) {
   const extended = client as ClientWithSubscribe;
   const subscribeFrameStream: FrameStreamSubscriber | undefined = typeof extended.subscribe === "function"
     ? (input, onEvent, onError) => {
-      const handle = extended.subscribe!(frameStreamSubscription, input, onEvent);
+      const handle = extended.subscribe!(frameStreamSubscription, input, onEvent, { onClosed: () => { onError?.(); } });
       handle.ready?.catch(() => { onError?.(); });
       return () => { handle(); };
     }

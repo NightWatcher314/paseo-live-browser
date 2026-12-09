@@ -122,6 +122,10 @@ export class BrowserManager{
  /** In automatic mode, set once Chromium failed to start with its sandbox and started without it on this host. */
  private sandboxUnavailable:string|null=null;
  private agentActivityListeners=new Set<(event:{workspaceId:string;generation:number})=>void>();
+ private screencastWakers=new Map<string,Set<()=>void>>();
+ private wakeScreencast(workspaceId:string):void{
+  for(const wake of [...(this.screencastWakers.get(workspaceId)??[])]){try{wake();}catch{}}
+ }
  onAgentActivity(listener:(event:{workspaceId:string;generation:number})=>void):()=>void{
   this.agentActivityListeners.add(listener);
   return ()=>{this.agentActivityListeners.delete(listener);};
@@ -156,7 +160,7 @@ export class BrowserManager{
     const safeUrl=normalizeNavigationUrl(rawHome);
     if(state)state.demo=false;
     session.health=null;
-    await page.goto(safeUrl,{waitUntil:'domcontentloaded',timeout:15000});
+    await page.goto(safeUrl,{waitUntil:'commit',timeout:15000});
     return;
    }catch(error){
     if(state)state.requestFailure=safeFailure(error);
@@ -813,7 +817,7 @@ export class BrowserManager{
  /** A new picture is needed before the next click: every input, navigation or other change spends the current one. */
  private invalidateView(session:LiveSession):void{session.viewRevision=randomUUID();session.lastFrame=undefined;}
  /** Live input queued against the page as it was must not continue after this change. */
- private endInputStream(session:LiveSession):void{session.inputEpoch++;this.invalidateView(session);}
+ private endInputStream(session:LiveSession):void{session.inputEpoch++;this.invalidateView(session);this.wakeScreencast(session.workspaceId);}
  /**
   * The page context live input stays bound to: active tab, its document (a cross-document navigation ends it, the history
   * API does not), the configured viewport and device, who controls the browser, and inputEpoch. Null until the document is known.
@@ -866,18 +870,19 @@ export class BrowserManager{
  ):void{
   const session=this.session(workspaceId);
   const quality=options.quality==='smooth'?55:options.quality==='balanced'?75:85;
-  const maxWidth=options.maxWidth?Math.max(64,Math.min(2560,Math.round(options.maxWidth))):2560;
-  const maxHeight=options.maxHeight?Math.max(64,Math.min(1600,Math.round(options.maxHeight))):1600;
-  const minIntervalMs=45;
+  const maxWidth=options.maxWidth?Math.max(64,Math.min(3840,Math.round(options.maxWidth))):3840;
+  const maxHeight=options.maxHeight?Math.max(64,Math.min(2400,Math.round(options.maxHeight))):2400;
+  const minIntervalMs=40;
   let activeCdp:BrowserCDPSession|null=null;
   let attachedKey='';
   let knownRevision:string|undefined;
   let lastPushAt=0;
+  let receivedForAttach=false;
   let closed=false;
   let syncing=false;
 
   const detach=async()=>{
-   const cdp=activeCdp;activeCdp=null;attachedKey='';
+   const cdp=activeCdp;activeCdp=null;attachedKey='';receivedForAttach=false;
    if(!cdp)return;
    await cdp.send('Page.stopScreencast').catch(()=>{});
    await cdp.detach().catch(()=>{});
@@ -900,9 +905,8 @@ export class BrowserManager{
     height:cssHeight>0?cssHeight:session.height,
     capturedAt:Date.now(),
    };
-   const payload=await this.frameResult(workspaceId,frame,knownRevision);
-   knownRevision=payload.sessionRevision;
-   await push(payload);
+   // Push the frame directly without calling this.state() on every frame (zero extra CDP round-trips).
+   await push({frame,...(knownRevision?{sessionRevision:knownRevision}:{})});
   };
 
   const syncAttachment=async()=>{
@@ -921,13 +925,14 @@ export class BrowserManager{
     if(closed||signal.aborted||this.disposed)return;
     const cdp=await session.context.newCDPSession(page);
     if(closed||signal.aborted||this.disposed||session.activeId!==tabId){await cdp.detach().catch(()=>{});return;}
-    activeCdp=cdp;attachedKey=key;
+    activeCdp=cdp;attachedKey=key;receivedForAttach=false;
     let ackChain=Promise.resolve();
     cdp.on?.('Page.screencastFrame',(raw:unknown)=>{
      const ev=raw as {data?:string;sessionId?:number;metadata?:{deviceWidth?:number;deviceHeight?:number}};
      if(!ev?.data||typeof ev.sessionId!=='number')return;
      const sid=ev.sessionId,data=ev.data;
      const w=ev.metadata?.deviceWidth??session.width,h=ev.metadata?.deviceHeight??session.height;
+     receivedForAttach=true;
      ackChain=ackChain.then(async()=>{
       if(closed||signal.aborted||activeCdp!==cdp)return;
       try{
@@ -943,21 +948,31 @@ export class BrowserManager{
      });
     });
     await cdp.send('Page.startScreencast',{format:'jpeg',quality,maxWidth,maxHeight,everyNthFrame:1});
-    // Send one immediate snapshot so already-painted static pages render immediately.
+    // Send session metadata once on attach; only take a fallback snapshot if screencast has not painted within 180ms.
     try{
-     const initial=await this.frame(workspaceId,null,options.quality,{maxWidth,maxHeight,sessionRevision:knownRevision,viewerId:options.viewerId});
-     knownRevision=initial.sessionRevision;
-     if(initial.frame&&!closed&&!signal.aborted)await push(initial);
+     const metaOnly=await this.frameResult(workspaceId,null,knownRevision);
+     knownRevision=metaOnly.sessionRevision;
+     if(metaOnly.session&&!closed&&!signal.aborted)await push(metaOnly);
+     await sleep(180);
+     if(!receivedForAttach&&!closed&&!signal.aborted&&activeCdp===cdp){
+      const initial=await this.frame(workspaceId,null,options.quality,{maxWidth,maxHeight,sessionRevision:knownRevision,viewerId:options.viewerId});
+      knownRevision=initial.sessionRevision;
+      if(initial.frame&&!closed&&!signal.aborted)await push(initial);
+     }
     }catch{}
    }catch{
     await detach();
    }finally{syncing=false;}
   };
 
+  const wake=()=>{void syncAttachment();};
+  let wakers=this.screencastWakers.get(workspaceId);
+  if(!wakers){wakers=new Set();this.screencastWakers.set(workspaceId,wakers);}
+  wakers.add(wake);
   void syncAttachment();
   const timer=setInterval(()=>{void syncAttachment();},400);
   timer.unref?.();
-  const stop=()=>{if(closed)return;closed=true;clearInterval(timer);void detach();};
+  const stop=()=>{if(closed)return;closed=true;clearInterval(timer);wakers?.delete(wake);if(wakers&&!wakers.size)this.screencastWakers.delete(workspaceId);void detach();};
   signal.addEventListener('abort',stop,{once:true});
  }
  private async serialized<T>(session:LiveSession,operation:()=>Promise<T>):Promise<T>{const result=session.tail.then(operation,operation);session.tail=result.then(()=>{},()=>{});return result;}
