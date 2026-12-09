@@ -8,6 +8,12 @@
     "runtimeSettingsTitle": "运行与 Agent",
     "openBrowser": "打开服务器浏览器",
     "openWorkspaceBrowser": "打开当前工作区的服务器浏览器",
+    "openExplorerBrowser": "在右侧栏打开服务器浏览器",
+    "newBrowserTab": "新建独立服务器浏览器标签页",
+    "headerOpenExplorer": "在右侧栏打开（同屏分屏）",
+    "headerOpenTab": "在主标签区打开",
+    "headerNewTab": "新建独立浏览器标签页",
+    "slashHint": "[网址]",
     "browserKeywords": "browser|浏览器|远程|手机|服务器",
     "workspaceKeywords": "browser|浏览器|远程|服务器",
     "slashDescription": "查看和接管当前工作区的服务器浏览器"

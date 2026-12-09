@@ -8,6 +8,12 @@
     "runtimeSettingsTitle": "Runtime & agents",
     "openBrowser": "Open server browser",
     "openWorkspaceBrowser": "Open the current workspace browser",
+    "openExplorerBrowser": "Open server browser in Explorer",
+    "newBrowserTab": "New independent browser tab",
+    "headerOpenExplorer": "Open in right sidebar (Explorer)",
+    "headerOpenTab": "Open as workspace tab",
+    "headerNewTab": "New independent browser tab",
+    "slashHint": "[url]",
     "browserKeywords": "browser|remote|phone|server",
     "workspaceKeywords": "browser|remote|server",
     "slashDescription": "View and take over the current workspace browser"
