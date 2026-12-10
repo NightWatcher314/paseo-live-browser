@@ -66,7 +66,7 @@ async function fixture(t:TestContext,options:{workspaceDirectory?:boolean;view?:
   await writeFile(metadata,JSON.stringify({version:2,workspaceId:'workspace',endpoint:`http://127.0.0.1:${port}`,token:'test-token',cdpEndpoint:'http://127.0.0.1:9',mcpCli:cli,artifactDir:path.join(data,'artifacts'),workspaceDirectory:options.workspaceDirectory===false?null:workspace,browserPid:chromium.pid,epoch:1}));
   // A permissive umask for the bridge, as an Agent may have: the files Playwright MCP saves must still be private.
   const umask=process.umask(0o022);
-  const child=spawn(process.execPath,[path.join(root,'bridge.mjs'),metadata],{stdio:['pipe','pipe','pipe'],env:{...process.env,SERVER_BROWSER_TEST_SECRET:'must-not-reach-mcp',NODE_OPTIONS:'--no-warnings',PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS:'1',HTTP_PROXY:'http://proxy.invalid:3128',LANG:'C.UTF-8',XDG_CACHE_HOME:path.join(root,'cache')}});
+  const child=spawn(process.execPath,[path.join(root,'bridge.mjs'),metadata],{stdio:['pipe','pipe','pipe'],env:{...process.env,LIVE_BROWSER_TEST_SECRET:'must-not-reach-mcp',NODE_OPTIONS:'--no-warnings',PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS:'1',HTTP_PROXY:'http://proxy.invalid:3128',LANG:'C.UTF-8',XDG_CACHE_HOME:path.join(root,'cache')}});
   process.umask(umask);
   t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){child.stdin.end();const timer=setTimeout(()=>child.kill('SIGKILL'),5000);await once(child,'exit');clearTimeout(timer);}});
   let id=0;const pending=new Map<number,(value:any)=>void>();
@@ -87,7 +87,7 @@ test('Playwright MCP gets the workspace as its file root and only harmless envir
   assert.equal(started.cwd,workspace,'relative file names resolve inside the workspace');
   assert.equal(started.params.capabilities.roots,undefined,'client roots cannot widen Playwright MCP file access');
   assert.deepEqual(started.params.capabilities.elicitation,{});
-  for(const name of ['SERVER_BROWSER_TEST_SECRET','NODE_OPTIONS','PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS','HTTP_PROXY'])assert.equal(started.env[name],undefined,`${name} stays out of the MCP process`);
+  for(const name of ['LIVE_BROWSER_TEST_SECRET','NODE_OPTIONS','PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS','HTTP_PROXY'])assert.equal(started.env[name],undefined,`${name} stays out of the MCP process`);
   for(const name of ['PATH','HOME','LANG','XDG_CACHE_HOME'])assert.ok(started.env[name],`${name} is inherited`);
   // The CDP address reaches Playwright MCP through its environment (readable only by the daemon user), never argv,
   // which every local account can read in the process list.
@@ -261,11 +261,11 @@ test('duplicate URLs fail and the tool is not forwarded', {timeout:30000}, async
 
 test('the same URL is selected by title when exactly one of the matching tabs has it', {timeout:30000}, async t=>{
   const tabs:ScriptedTab[]=[
-    {title:'服务器浏览器 · 互动体验',url:'about:blank'},
+    {title:'Live Browser · 互动体验',url:'about:blank'},
     {title:'Shared MCP proof',url:'about:blank'},
   ];
   const targets=[
-    {id:'demo',index:0,title:'服务器浏览器 · 互动体验',url:'about:blank',active:false},
+    {id:'demo',index:0,title:'Live Browser · 互动体验',url:'about:blank',active:false},
     {id:'proof',index:1,title:'Shared MCP proof',url:'about:blank',active:true},
   ];
   // The raw plugin index is 0, which is the demo page. The proof tab is the child's index 1.

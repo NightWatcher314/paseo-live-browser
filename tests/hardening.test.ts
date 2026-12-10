@@ -224,10 +224,10 @@ test('agent.json counts only as a small regular file with a well-formed Agent id
   for (const id of ['malformed', 'large', 'linked']) assert.equal(await manager.getAgentId(id), null, id);
 });
 
-test('Chromium starts with its sandbox where the host allows it, falls back once with a warning, and follows PASEO_SERVER_BROWSER_SANDBOX', { timeout:120_000 }, async t => {
-  const previous = process.env.PASEO_SERVER_BROWSER_SANDBOX;
-  t.after(() => { if (previous === undefined) delete process.env.PASEO_SERVER_BROWSER_SANDBOX; else process.env.PASEO_SERVER_BROWSER_SANDBOX = previous; });
-  delete process.env.PASEO_SERVER_BROWSER_SANDBOX;
+test('Chromium starts with its sandbox where the host allows it, falls back once with a warning, and follows PASEO_LIVE_BROWSER_SANDBOX', { timeout:120_000 }, async t => {
+  const previous = process.env.PASEO_LIVE_BROWSER_SANDBOX;
+  t.after(() => { if (previous === undefined) delete process.env.PASEO_LIVE_BROWSER_SANDBOX; else process.env.PASEO_LIVE_BROWSER_SANDBOX = previous; });
+  delete process.env.PASEO_LIVE_BROWSER_SANDBOX;
   const commandLine = async (manager:BrowserManager, id:string) => (await readFile(`/proc/${(await metadata(manager, id)).browserPid}/cmdline`, 'utf8')).split(/[\0 ]/);
   const sandboxCheck = async (manager:BrowserManager, id:string) => (await manager.diagnostics(id)).checks.find(check => check.name === 'Chromium 沙箱')!;
   const { manager } = await managed(t);
@@ -254,15 +254,15 @@ test('Chromium starts with its sandbox where the host allows it, falls back once
   const attempts = (await readFile(calls, 'utf8')).trim().split('\n');
   assert.deepEqual(attempts.map(line => line.split(' ').includes('--no-sandbox')), [false, true, true], 'the sandbox is tried once per plugin process');
 
-  process.env.PASEO_SERVER_BROWSER_SANDBOX = '1';
+  process.env.PASEO_LIVE_BROWSER_SANDBOX = '1';
   const { manager:forced } = await managed(t, { executablePath:wrapper });
   await assert.rejects(forced.start('forced'), /Chromium 启动失败/);
-  process.env.PASEO_SERVER_BROWSER_SANDBOX = '0';
+  process.env.PASEO_LIVE_BROWSER_SANDBOX = '0';
   const { manager:off } = await managed(t);
   await off.start('off');
   assert((await commandLine(off, 'off')).includes('--no-sandbox'));
   const disabled = await sandboxCheck(off, 'off');
-  assert.equal(disabled.status, 'warning'); assert.match(disabled.detail, /PASEO_SERVER_BROWSER_SANDBOX=0/);
+  assert.equal(disabled.status, 'warning'); assert.match(disabled.detail, /PASEO_LIVE_BROWSER_SANDBOX=0/);
 });
 
 test('tab addresses: the panel and the Agent\'s tab list never carry an account and password; query and fragment stay', { timeout:60_000 }, async t => {

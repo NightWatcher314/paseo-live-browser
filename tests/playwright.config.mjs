@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 // Synthetic fixture only (preview/fixtures.js): no daemon, no real browser session, no network writes.
 // Hosts without system Chromium libraries pass them in with LD_LIBRARY_PATH as usual.
-const port = Number(process.env.SERVER_BROWSER_PREVIEW_PORT) || 4196;
+const port = Number(process.env.LIVE_BROWSER_PREVIEW_PORT) || 4196;
 export default defineConfig({
   testDir: ".", testMatch: "ui.spec.ts", fullyParallel: false, workers: 1, timeout: 30000, retries: 0,
   reporter: "list", outputDir: "../test-results",

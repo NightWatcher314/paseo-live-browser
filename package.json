@@ -1,5 +1,5 @@
 {
-  "name": "server-browser",
+  "name": "live-browser",
   "private": true,
   "version": "0.13.5",
   "scripts": {
@@ -32,6 +32,6 @@
     "lucide-react": "1.47.0",
     "tsx": "^4.23.13"
   },
-  "description": "Server Browser: a Chromium browser on the Paseo daemon host, shared by your devices and a browser Agent",
+  "description": "Live Browser: a Chromium browser on the Paseo daemon host, shared by your devices and a browser Agent",
   "license": "MIT"
 }

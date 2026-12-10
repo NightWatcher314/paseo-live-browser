@@ -62,7 +62,7 @@ label{display:block;font-size:13px;color:#4a5263;margin:14px 0 7px}.field{height
 .field.focus{border-color:#3056d3;box-shadow:0 0 0 3px #3056d322;color:#1d2433}
 button{width:100%;height:44px;margin-top:22px;background:#3056d3;color:#fff;border:0;border-radius:9px;font:600 15px ${font}}
 .row{display:flex;justify-content:space-between;margin-top:16px;font-size:13px;color:#3056d3}
-</style></head><body><div class="card"><div class="brand"><i></i>统一身份认证</div><h1>登录管理后台</h1><p>请使用企业账号登录，登录状态会保留在服务器浏览器中。</p>
+</style></head><body><div class="card"><div class="brand"><i></i>统一身份认证</div><h1>登录管理后台</h1><p>请使用企业账号登录，登录状态会保留在 Live Browser 中。</p>
 <label>账号</label><div class="field focus">demo.user</div><label>密码</label><div class="field">请输入密码</div><button>登录</button><div class="row"><span>扫码登录</span><span>忘记密码</span></div></div></body></html>`;
 
 const browser = await chromium.launch(process.env.BROWSER_TEST_EXECUTABLE ? { executablePath: process.env.BROWSER_TEST_EXECUTABLE } : {});

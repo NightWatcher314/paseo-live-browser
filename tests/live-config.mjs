@@ -24,9 +24,9 @@ export function assertSeparateWorkspaces(workspaceId, linkedWorkspaceId) {
   if (workspaceId && workspaceId === linkedWorkspaceId) throw new Error('BROWSER_TEST_WORKSPACE and BROWSER_TEST_LINKED_WORKSPACE must identify different existing workspaces.');
 }
 
-export const runtimeRoot = path.resolve(process.env.PASEO_SERVER_BROWSER_RUNTIME || path.join(homedir(), '.local/share/paseo-server-browser'));
+export const runtimeRoot = path.resolve(process.env.PASEO_LIVE_BROWSER_RUNTIME || path.join(homedir(), '.local/share/paseo-live-browser'));
 /** Per-workspace browser data (profile, session.json), as the plugin resolves it. */
-export const dataRoot = path.resolve(process.env.PASEO_SERVER_BROWSER_DATA || path.join(runtimeRoot, 'visual'));
+export const dataRoot = path.resolve(process.env.PASEO_LIVE_BROWSER_DATA || path.join(runtimeRoot, 'visual'));
 export const baseUrl = process.env.BROWSER_TEST_BASE_URL || 'http://127.0.0.1:6767';
 export const daemonUrl = process.env.BROWSER_TEST_DAEMON_URL || (() => {
   const url = new URL('/ws', baseUrl);
@@ -61,9 +61,9 @@ export function browserLaunchOptions() {
 /** Acceptance scripts are viewers too: obtain a fresh frame before a page-changing RPC. */
 export async function invokeBrowserRpc(daemon, method, input) {
   if (method === 'browser.action' && !input.target && !['mode', 'stop', 'restart', 'cleanup', 'settings', 'handleDialog'].includes(input.action.kind)) {
-    const { frame } = await daemon.invokePluginRpc('server-browser', 'browser.frame', { workspaceId: input.workspaceId });
+    const { frame } = await daemon.invokePluginRpc('live-browser', 'browser.frame', { workspaceId: input.workspaceId });
     if (!frame) throw new Error('A current browser frame is required before this acceptance action.');
     input = { ...input, target: { tabId: frame.tabId, viewRevision: frame.viewRevision } };
   }
-  return daemon.invokePluginRpc('server-browser', method, input);
+  return daemon.invokePluginRpc('live-browser', method, input);
 }

@@ -1,5 +1,5 @@
 import type { PluginClientContext, PluginScreenProps, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { ServerBrowserSurface, ServerBrowserWorkspacePanel, type FrameStreamSubscriber } from "./client/browser";
+import { LiveBrowserSurface, LiveBrowserWorkspacePanel, type FrameStreamSubscriber } from "./client/browser";
 import { clearFrameCache } from "./client/frame-cache";
 import type { ChunkLifetime } from "./client/chunk-lifetime";
 import type { ChunkExtras } from "./client/lazy-chunk";
@@ -22,8 +22,8 @@ function createSurfaces(client: PluginClientContext, extras?: ChunkExtras) {
   followText(extras?.text);
   const openLanguage = () => client.openSettings('language');
   const openOverview = () => {
-    if (typeof client.openScreen === "function") client.openScreen({ screenId: "server-browser" });
-    else client.openSurface("server-browser");
+    if (typeof client.openScreen === "function") client.openScreen({ screenId: "live-browser" });
+    else client.openSurface("live-browser");
   };
   const extended = client as ClientWithSubscribe;
   const subscribeFrameStream: FrameStreamSubscriber | undefined = typeof extended.subscribe === "function"
@@ -36,10 +36,10 @@ function createSurfaces(client: PluginClientContext, extras?: ChunkExtras) {
   // Register the cache from this evaluated chunk, never a second copy imported by the stub.
   // A surface rendered after entry teardown stays empty and releases that cache immediately.
   function Browser({ chunkLifetime, ...props }: PluginScreenProps & { chunkLifetime: ChunkLifetime }) {
-    return chunkLifetime.attach(clearFrameCache) ? <ServerBrowserSurface {...props} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
+    return chunkLifetime.attach(clearFrameCache) ? <LiveBrowserSurface {...props} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
   }
   function Workspace({ chunkLifetime, ...props }: PluginWorkspacePanelProps & { chunkLifetime: ChunkLifetime }) {
-    return chunkLifetime.attach(clearFrameCache) ? <ServerBrowserWorkspacePanel {...props} onOpenOverview={openOverview} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
+    return chunkLifetime.attach(clearFrameCache) ? <LiveBrowserWorkspacePanel {...props} onOpenOverview={openOverview} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
   }
-  return { "server-browser": Browser, "workspace-browser": Workspace, language: BrowserLanguageSettings };
+  return { "live-browser": Browser, "workspace-browser": Workspace, language: BrowserLanguageSettings };
 }

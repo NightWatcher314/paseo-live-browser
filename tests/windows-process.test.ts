@@ -10,7 +10,7 @@ import { isBrowserCommandLine, ownedCommandLineScript, windowsArguments } from '
 import { stubProperty } from './stub-property';
 
 // A Windows user folder with a space in it: Node then quotes the whole --user-data-dir argument when it starts Chromium.
-const profile = 'C:\\Users\\Kyle Smith\\.local\\share\\paseo-server-browser\\visual\\ws-1\\profile';
+const profile = 'C:\\Users\\Kyle Smith\\.local\\share\\paseo-live-browser\\visual\\ws-1\\profile';
 const shell = 'C:\\Users\\Kyle Smith\\AppData\\Local\\ms-playwright\\chromium_headless_shell-1200\\chrome-headless-shell-win64\\chrome-headless-shell.exe';
 const debugging = '--remote-debugging-address=127.0.0.1';
 const commandLine = (...extra: string[]) => [`"${shell}"`, '--headless', '--no-sandbox', ...extra, '--window-size=1120,720', 'about:blank'].join(' ');

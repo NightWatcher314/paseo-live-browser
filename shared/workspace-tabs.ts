@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { workspaceIdSchema, type BrowserSession } from './browser';
 import { autoOpenTabSchema } from './fork-settings';
 
-/** Optional URL retargeting parameter accepted by the workspace browser panel (e.g. `/server-browser https://...`). */
+/** Optional URL retargeting parameter accepted by the workspace browser panel (e.g. `/live-browser https://...`). */
 export const workspacePanelParamsSchema = z.object({
   url: z.string().min(1).max(4096).optional(),
 });
@@ -59,7 +59,7 @@ export function formatWorkspaceTabTitle(
     ?? compactTabTitle(hostFromUrl(active?.url ?? session.url));
 }
 
-/** Parse an optional URL argument passed to `/server-browser [url]`. */
+/** Parse an optional URL argument passed to `/live-browser [url]`. */
 export function normalizeSlashBrowserUrl(args: string | undefined): string | null {
   const trimmed = (args ?? '').trim();
   if (!trimmed) return null;

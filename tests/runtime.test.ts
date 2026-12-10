@@ -8,16 +8,16 @@ import { TestBrowserManager as BrowserManager } from './manual-action';
 import { browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, headlessShellExecutable, inheritedEnvironment, MCP_ENVIRONMENT } from '../server/runtime';
 
 test('runtime and data directories default under the home directory and follow their environment variables', () => {
-  assert.match(defaultRuntimeRoot({}), /[/\\]\.local[/\\]share[/\\]paseo-server-browser$/);
-  assert.equal(defaultRuntimeRoot({ PASEO_SERVER_BROWSER_RUNTIME: '/srv/browser-runtime' }), '/srv/browser-runtime');
-  assert.match(defaultRuntimeRoot({ PASEO_SERVER_BROWSER_RUNTIME: '' }), /paseo-server-browser$/);
-  const previous = process.env.PASEO_SERVER_BROWSER_DATA;
+  assert.match(defaultRuntimeRoot({}), /[/\\]\.local[/\\]share[/\\]paseo-live-browser$/);
+  assert.equal(defaultRuntimeRoot({ PASEO_LIVE_BROWSER_RUNTIME: '/srv/browser-runtime' }), '/srv/browser-runtime');
+  assert.match(defaultRuntimeRoot({ PASEO_LIVE_BROWSER_RUNTIME: '' }), /paseo-live-browser$/);
+  const previous = process.env.PASEO_LIVE_BROWSER_DATA;
   try {
-    process.env.PASEO_SERVER_BROWSER_DATA = '';
+    process.env.PASEO_LIVE_BROWSER_DATA = '';
     assert.equal(new BrowserManager({ runtimeRoot: '/srv/browser-runtime' }).dataRoot, path.join('/srv/browser-runtime', 'visual'));
-    process.env.PASEO_SERVER_BROWSER_DATA = '/srv/browser-data';
+    process.env.PASEO_LIVE_BROWSER_DATA = '/srv/browser-data';
     assert.equal(new BrowserManager({ runtimeRoot: '/srv/browser-runtime' }).bridgePath, path.join('/srv/browser-data', 'mcp-bridge.mjs'));
-  } finally { if (previous === undefined) delete process.env.PASEO_SERVER_BROWSER_DATA; else process.env.PASEO_SERVER_BROWSER_DATA = previous; }
+  } finally { if (previous === undefined) delete process.env.PASEO_LIVE_BROWSER_DATA; else process.env.PASEO_LIVE_BROWSER_DATA = previous; }
 });
 
 test('Chromium keeps its debugging port on loopback; the proxy is an opt-in and the sandbox follows its mode', () => {
@@ -34,25 +34,25 @@ test('Chromium keeps its debugging port on loopback; the proxy is an opt-in and 
   assert(hardened.includes('--proxy-server=http://proxy.example.com:3128'));
 
   assert.equal(browserProxy({}), undefined);
-  assert.equal(browserProxy({ PASEO_SERVER_BROWSER_PROXY: '  ' }), undefined);
-  assert.equal(browserProxy({ PASEO_SERVER_BROWSER_PROXY: ' socks5://127.0.0.1:1080 ' }), 'socks5://127.0.0.1:1080');
-  assert.throws(() => browserProxy({ PASEO_SERVER_BROWSER_PROXY: 'proxy.example.com:3128 --disable-web-security' }), /PASEO_SERVER_BROWSER_PROXY/);
+  assert.equal(browserProxy({ PASEO_LIVE_BROWSER_PROXY: '  ' }), undefined);
+  assert.equal(browserProxy({ PASEO_LIVE_BROWSER_PROXY: ' socks5://127.0.0.1:1080 ' }), 'socks5://127.0.0.1:1080');
+  assert.throws(() => browserProxy({ PASEO_LIVE_BROWSER_PROXY: 'proxy.example.com:3128 --disable-web-security' }), /PASEO_LIVE_BROWSER_PROXY/);
   for (const value of ['http://user:secret@proxy.invalid:3128', 'user:secret@proxy.invalid:3128', 'socks5://token@proxy.invalid:1080'])
-    assert.throws(() => browserProxy({ PASEO_SERVER_BROWSER_PROXY: value }), /不能包含账号密码/, value);
+    assert.throws(() => browserProxy({ PASEO_LIVE_BROWSER_PROXY: value }), /不能包含账号密码/, value);
   const rules = base.find(argument => argument.startsWith('--host-resolver-rules='));
   assert(rules?.includes('MAP 169.254.* ~NOTFOUND') && rules.includes('MAP metadata.google.internal ~NOTFOUND'), 'metadata addresses fail to resolve inside Chromium');
   assert.equal(browserSandboxMode({}), 'auto');
-  assert.equal(browserSandboxMode({ PASEO_SERVER_BROWSER_SANDBOX: '1' }), 'on');
-  assert.equal(browserSandboxMode({ PASEO_SERVER_BROWSER_SANDBOX: '0' }), 'off');
-  assert.equal(browserSandboxMode({ PASEO_SERVER_BROWSER_SANDBOX: 'true' }), 'auto');
+  assert.equal(browserSandboxMode({ PASEO_LIVE_BROWSER_SANDBOX: '1' }), 'on');
+  assert.equal(browserSandboxMode({ PASEO_LIVE_BROWSER_SANDBOX: '0' }), 'off');
+  assert.equal(browserSandboxMode({ PASEO_LIVE_BROWSER_SANDBOX: 'true' }), 'auto');
 });
 
 test('a host without the prepared runtime gets setup guidance instead of a module or file error', async () => {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'paseo-browser-missing-runtime-'));
   const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'paseo-browser-empty-runtime-'));
   const previous = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const previousExecutable = process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
-  delete process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  const previousExecutable = process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
+  delete process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
   process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(runtimeRoot, 'no-browser-cache');
   const manager = new BrowserManager({ dataRoot, runtimeRoot });
   try {
@@ -64,11 +64,11 @@ test('a host without the prepared runtime gets setup guidance instead of a modul
     assert.equal(diagnostics.checks.find(check => check.name === 'Agent 工具')?.status, 'warning');
     assert.equal(diagnostics.checks.find(check => check.name === '网络与代理')?.status, 'ok');
     const configured = new BrowserManager({ dataRoot, runtimeRoot, executablePath: path.join(runtimeRoot, 'missing-chrome') });
-    try { await assert.rejects(configured.start('missing-executable'), /PASEO_SERVER_BROWSER_EXECUTABLE/); }
+    try { await assert.rejects(configured.start('missing-executable'), /PASEO_LIVE_BROWSER_EXECUTABLE/); }
     finally { await configured.close(); }
   } finally {
     if (previous === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; else process.env.PLAYWRIGHT_BROWSERS_PATH = previous;
-    if (previousExecutable === undefined) delete process.env.PASEO_SERVER_BROWSER_EXECUTABLE; else process.env.PASEO_SERVER_BROWSER_EXECUTABLE = previousExecutable;
+    if (previousExecutable === undefined) delete process.env.PASEO_LIVE_BROWSER_EXECUTABLE; else process.env.PASEO_LIVE_BROWSER_EXECUTABLE = previousExecutable;
     await manager.close();
     await rm(dataRoot, { recursive: true, force: true });
     await rm(runtimeRoot, { recursive: true, force: true });
@@ -106,9 +106,9 @@ test('the cached headless shell is looked up under the folder Playwright uses fo
 
   const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'paseo-browser-arm64-'));
   const cache = path.join(runtimeRoot, 'ms-playwright');
-  const previous = process.env.PLAYWRIGHT_BROWSERS_PATH, previousExecutable = process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  const previous = process.env.PLAYWRIGHT_BROWSERS_PATH, previousExecutable = process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
   const arch = Object.getOwnPropertyDescriptor(process, 'arch')!, platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  delete process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  delete process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
   process.env.PLAYWRIGHT_BROWSERS_PATH = cache;
   const manager = new BrowserManager({ dataRoot: path.join(runtimeRoot, 'data'), runtimeRoot });
   const executable = () => (manager as unknown as { executable: () => Promise<string> }).executable();
@@ -127,7 +127,7 @@ test('the cached headless shell is looked up under the folder Playwright uses fo
     Object.defineProperty(process, 'arch', arch);
     Object.defineProperty(process, 'platform', platform);
     if (previous === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; else process.env.PLAYWRIGHT_BROWSERS_PATH = previous;
-    if (previousExecutable === undefined) delete process.env.PASEO_SERVER_BROWSER_EXECUTABLE; else process.env.PASEO_SERVER_BROWSER_EXECUTABLE = previousExecutable;
+    if (previousExecutable === undefined) delete process.env.PASEO_LIVE_BROWSER_EXECUTABLE; else process.env.PASEO_LIVE_BROWSER_EXECUTABLE = previousExecutable;
     await manager.close();
     await rm(runtimeRoot, { recursive: true, force: true });
   }
@@ -145,9 +145,9 @@ test('Windows setup and browser launch find a headless shell in LocalAppData', {
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, 'index.js'), "exports.chromium = { executablePath: () => 'missing' };");
   }
-  const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: root, PASEO_SERVER_BROWSER_RUNTIME: root };
+  const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: root, PASEO_LIVE_BROWSER_RUNTIME: root };
   delete env.PLAYWRIGHT_BROWSERS_PATH;
-  delete env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  delete env.PASEO_LIVE_BROWSER_EXECUTABLE;
   t.mock.property(process, 'env', env);
   const manager = new BrowserManager({ dataRoot: root });
   t.after(() => manager.close());

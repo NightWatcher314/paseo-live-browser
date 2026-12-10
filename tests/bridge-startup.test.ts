@@ -57,7 +57,7 @@ test('MCP startup fails at once with a readable message when the browser is mean
     const {root,metadata}=await fixture(state);
     try{
       const started=Date.now();const reply=await initialize(root,metadata);
-      assert.match(reply.error?.message??'',/服务器浏览器尚未启动或正在恢复/);
+      assert.match(reply.error?.message??'',/Live Browser 尚未启动或正在恢复/);
       assert(Date.now()-started<10000,'no restoration wait for a stopped or exhausted browser');
     }finally{await rm(root,{recursive:true,force:true});}
   }
@@ -66,8 +66,8 @@ test('MCP startup fails at once with a readable message when the browser is mean
 test('the startup wait is bounded',{timeout:30000},async()=>{
   const {root,metadata}=await fixture({version:2,desiredRunning:true,recoveryAttempts:[]});
   try{
-    const reply=await initialize(root,metadata,{PASEO_SERVER_BROWSER_BRIDGE_WAIT_MS:'400'});
-    assert.match(reply.error?.message??'',/服务器浏览器尚未启动或正在恢复/);
+    const reply=await initialize(root,metadata,{PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS:'400'});
+    assert.match(reply.error?.message??'',/Live Browser 尚未启动或正在恢复/);
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
@@ -90,7 +90,7 @@ test('a session.json whose Chromium is gone, or is not this workspace\'s, reads 
     try{
       await connect(pid);
       const reply=await initialize(root,metadata);
-      assert.match(reply.error?.message??'',/服务器浏览器尚未启动或正在恢复/,String(pid));
+      assert.match(reply.error?.message??'',/Live Browser 尚未启动或正在恢复/,String(pid));
       await assert.rejects(access(started),'Playwright MCP was never started');
     }finally{await rm(root,{recursive:true,force:true});}
   }

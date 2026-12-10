@@ -21,7 +21,7 @@ function findCachedSession(
   workspaceId: string,
 ): BrowserSession | null {
   const queries = queryClient.getQueriesData<{ items?: BrowserOverviewItem[] }>({
-    queryKey: ['server-browser', hostId, 'overview'],
+    queryKey: ['live-browser', hostId, 'overview'],
   });
   for (const [, data] of queries) {
     const matched = data?.items?.find((item) => item.workspace.id === workspaceId);
@@ -33,7 +33,7 @@ function findCachedSession(
 /**
  * Thin wrapper around the lazy-loaded Workspace browser component:
  * 1. Syncs the live active page title to Paseo's workspace tab via `tab.setTitle` (reusing the overview cache).
- * 2. Navigates when opened with an explicit `params.url` (e.g. `/server-browser https://...`).
+ * 2. Navigates when opened with an explicit `params.url` (e.g. `/live-browser https://...`).
  */
 export function WorkspaceBrowserTabHost({
   WorkspaceComponent,
@@ -59,7 +59,7 @@ export function WorkspaceBrowserTabHost({
     syncFromCache();
     return queryClient.getQueryCache().subscribe((event) => {
       const key = event?.query?.queryKey;
-      if (Array.isArray(key) && key[0] === 'server-browser' && key[1] === host.id && key[2] === 'overview') {
+      if (Array.isArray(key) && key[0] === 'live-browser' && key[1] === host.id && key[2] === 'overview') {
         syncFromCache();
       }
     });

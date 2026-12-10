@@ -37,8 +37,8 @@ test('every message is used and every named message exists', () => {
 test('registration and settings text render in English and retain Chinese text', () => {
   try {
     bindTranslator(createTranslator('en', [en, kitEn]));
-    assert.equal(t('boot.name'), 'Server browser');
-    assert.equal(t('boot.openBrowser'), 'Open server browser');
+    assert.equal(t('boot.name'), 'Live Browser');
+    assert.equal(t('boot.openBrowser'), 'Open Live Browser');
     assert.equal(t('boot.openWorkspaceBrowser'), 'Open the current workspace browser');
     assert.equal(t('boot.slashDescription'), 'View and take over the current workspace browser');
     assert.equal(t('boot.settingsTitle'), 'Language');
@@ -46,8 +46,8 @@ test('registration and settings text render in English and retain Chinese text',
   } finally {
     bindTranslator(createTranslator('zh-CN', [zh, kitZh]));
   }
-  assert.equal(t('boot.name'), '服务器浏览器');
-  assert.equal(t('boot.openBrowser'), '打开服务器浏览器');
+  assert.equal(t('boot.name'), 'Live Browser');
+  assert.equal(t('boot.openBrowser'), '打开 Live Browser');
 });
 
 test('a custom language uses valid translations and falls back to English for a bad placeholder', () => {
@@ -58,7 +58,7 @@ test('a custom language uses valid translations and falls back to English for a 
   assert.deepEqual(custom.issues, [{ code: 'badPlaceholder', id: 'boot.openBrowser', detail: '{invalid}' }]);
   const korean = createTranslator('ko', [custom.catalog, en, kitEn]);
   assert.equal(korean.t('boot.name'), '서버 브라우저');
-  assert.equal(korean.t('boot.openBrowser'), 'Open server browser');
+  assert.equal(korean.t('boot.openBrowser'), 'Open Live Browser');
   assert.equal(korean.t('kitLanguage.title'), 'Language');
 });
 

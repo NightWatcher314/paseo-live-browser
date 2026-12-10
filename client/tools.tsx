@@ -49,7 +49,7 @@ export function PageTabsSheet({ theme, open, onClose, tabs, manual, agentMode, m
   const { colors } = theme;
   return <ListSheet title={t("browserTools.tabs", { value1: tabs.length })} open={open} onClose={onClose}>
     {tabs.map((tab) => <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, backgroundColor: tab.active ? colors.surface2 : 'transparent' }}>
-      <Pressable testID={`server-browser-tab-${tab.id}`} accessibilityRole="tab" accessibilityLabel={t("browserTools.tabLabel", { title: tab.title || t("browserTools.newTab") })} accessibilityState={{ selected: tab.active, disabled: !manual }} aria-selected={tab.active} aria-disabled={!manual}
+      <Pressable testID={`live-browser-tab-${tab.id}`} accessibilityRole="tab" accessibilityLabel={t("browserTools.tabLabel", { title: tab.title || t("browserTools.newTab") })} accessibilityState={{ selected: tab.active, disabled: !manual }} aria-selected={tab.active} aria-disabled={!manual}
       disabled={!manual} onPress={() => onSelect(tab.id)}
       style={(state) => ({ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingLeft: space.md, paddingRight: space.xs, borderRadius: radius.md, backgroundColor: (state as Interaction).hovered || state.pressed ? colors.surface1 : 'transparent' })}>
       <View style={{ width: 16, alignItems: 'center' }}>{agentTabId === tab.id ? <StateGlyph theme={theme} look={agentAtWork} size={14} /> : <Icon name={tab.pinned ? 'Pin' : 'Globe'} size={14} color={tab.pinned ? hue(theme, 'teal') : tab.active ? toneColor(theme, 'info', 'mark') : colors.foregroundMuted} />}</View>
@@ -62,11 +62,11 @@ export function PageTabsSheet({ theme, open, onClose, tabs, manual, agentMode, m
         </View>
       </View>
       </Pressable>
-      <IconButton theme={theme} icon={tab.pinned ? 'PinOff' : 'Pin'} label={tab.pinned ? t("browserTools.unpinTab") : t("browserTools.pinTab")} size="sm" disabled={!manual} testID={`server-browser-pin-tab-${tab.id}`} onPress={() => onPin(tab.id, !tab.pinned)} />
-      <IconButton theme={theme} icon="X" label={tab.pinned ? t("browserTools.pinnedUnpinBeforeClosing") : t("browserTools.closeTab")} size="sm" disabled={!manual || tab.pinned} testID={`server-browser-close-tab-${tab.id}`} onPress={() => onCloseTab(tab.id)} />
+      <IconButton theme={theme} icon={tab.pinned ? 'PinOff' : 'Pin'} label={tab.pinned ? t("browserTools.unpinTab") : t("browserTools.pinTab")} size="sm" disabled={!manual} testID={`live-browser-pin-tab-${tab.id}`} onPress={() => onPin(tab.id, !tab.pinned)} />
+      <IconButton theme={theme} icon="X" label={tab.pinned ? t("browserTools.pinnedUnpinBeforeClosing") : t("browserTools.closeTab")} size="sm" disabled={!manual || tab.pinned} testID={`live-browser-close-tab-${tab.id}`} onPress={() => onCloseTab(tab.id)} />
     </View>)}
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.xs }}>
-      <Button theme={theme} label={t("browserTools.newTab2")} icon="Plus" size="sm" disabled={!manual || tabs.length >= maxTabs} testID="server-browser-new-tab" onPress={onNewTab} />
+      <Button theme={theme} label={t("browserTools.newTab2")} icon="Plus" size="sm" disabled={!manual || tabs.length >= maxTabs} testID="live-browser-new-tab" onPress={onNewTab} />
       {agentMode ? <View style={{ flex: 1 }}><MetaLine theme={theme} parts={[t("browserTools.switchToManualControlToSwitchOr")]} numberOfLines={2} /></View> : null}
     </View>
     {services && (services.items.length || services.loading || services.error) ? <View style={{ gap: space.xxs, paddingTop: space.sm, marginTop: space.xs, borderTopWidth: hairline, borderTopColor: colors.border }}>
@@ -89,7 +89,7 @@ export function ServiceList({ theme, items, loading, error, disabled, onOpen }: 
     const open = service.running && !!service.url && !disabled;
     const tone: Tone = !service.running ? 'gray' : service.health === 'unhealthy' ? 'warning' : 'success';
     const state = !service.running ? t("browserTools.notRunning") : service.health === 'unhealthy' ? t("browserTools.unresponsive") : service.health === 'healthy' ? t("browserTools.running") : t("browserTools.started");
-    return <Pressable key={service.name} testID={`server-browser-service-${service.name}`} accessibilityRole="button" accessibilityLabel={t("browserTools.openService", { value1: service.name, value2: state })} disabled={!open} {...aria({ disabled: !open })} onPress={() => onOpen(service)}
+    return <Pressable key={service.name} testID={`live-browser-service-${service.name}`} accessibilityRole="button" accessibilityLabel={t("browserTools.openService", { value1: service.name, value2: state })} disabled={!open} {...aria({ disabled: !open })} onPress={() => onOpen(service)}
       style={(press) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: space.md, borderRadius: radius.md, opacity: service.running ? 1 : 0.55, backgroundColor: open && ((press as Interaction).hovered || press.pressed) ? colors.surface1 : 'transparent' })}>
       <View style={{ width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
         {service.running ? <Ping size={8} color={toneColor(theme, tone, 'mark')} active={service.health !== 'unhealthy'} /> : null}
@@ -114,7 +114,7 @@ export function ServicesSheet({ theme, open, onClose, items, loading, error, man
     <ServiceList theme={theme} items={items} loading={loading} error={error} disabled={!manual} onOpen={onOpen} />
     {ports ? <AgentPortSection theme={theme} view={ports} divider /> : null}
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.xs }}>
-      <Button theme={theme} label={t("browserTools.refresh")} icon="RefreshCw" size="sm" busy={loading} testID="server-browser-services-refresh" onPress={onRefresh} />
+      <Button theme={theme} label={t("browserTools.refresh")} icon="RefreshCw" size="sm" busy={loading} testID="live-browser-services-refresh" onPress={onRefresh} />
       <View style={{ flex: 1, minWidth: 0 }}><MetaLine theme={theme} numberOfLines={2} parts={[agentMode ? t("browserTools.switchToManualControlToOpen") : t("browserTools.opensInANewTabAtA")]} /></View>
     </View>
   </ListSheet>;
@@ -151,7 +151,7 @@ export function TakeoverSheet({ theme, open, onClose, request, editable = false,
       : <MetaLine theme={theme} numberOfLines={3} parts={[t("browserTools.ifTheAgentChangesPagesMeanwhileOnly")]} />}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
       <Button theme={theme} label={stale ? t("browserTools.close") : t("browserTools.cancel")} variant="ghost" onPress={onClose} />
-      <Button theme={theme} label={t(messages.confirm)} icon={controlLooks.manual.icon} tone={manualHue} busy={busy} disabled={stale || (request.kind === 'navigate' && !url.trim())} testID="server-browser-takeover-confirm"
+      <Button theme={theme} label={t(messages.confirm)} icon={controlLooks.manual.icon} tone={manualHue} busy={busy} disabled={stale || (request.kind === 'navigate' && !url.trim())} testID="live-browser-takeover-confirm"
         onPress={() => onConfirm(request.kind === 'navigate' ? { kind: 'navigate', url: url.trim() } : request)} />
     </View>
   </Sheet>;
@@ -168,30 +168,30 @@ export function ViewSheet({ theme, open, onClose, quality, onQuality, manual, ag
     <Group theme={theme} label={t("browserTools.quality")} icon="Gauge" tone="cyan"><Segmented theme={theme} value={quality} options={qualities} onChange={onQuality} accessibilityLabel={t("browserTools.quality")} /></Group>
     <Group theme={theme} label={t("browserTools.pageSize")} icon="Scan" tone="teal">
       <View style={wrap}>
-        {onToggleAutoFit ? <Button theme={theme} label={autoFit ? t("browserTools.autoFitOn") : t("browserTools.autoFitOff")} icon="Maximize2" size="sm" tone={autoFit ? 'teal' : undefined} testID="server-browser-autofit" onPress={onToggleAutoFit} /> : null}
-        <Button theme={theme} label={t("browserTools.matchWindow")} icon="Scan" size="sm" disabled={!manual} testID="server-browser-viewport-match" onPress={onMatch} />
-        <Button theme={theme} label={t("browserTools.fullWidth")} icon="Columns2" size="sm" disabled={!manual} testID="server-browser-fit-width" onPress={onFitWidth} />
+        {onToggleAutoFit ? <Button theme={theme} label={autoFit ? t("browserTools.autoFitOn") : t("browserTools.autoFitOff")} icon="Maximize2" size="sm" tone={autoFit ? 'teal' : undefined} testID="live-browser-autofit" onPress={onToggleAutoFit} /> : null}
+        <Button theme={theme} label={t("browserTools.matchWindow")} icon="Scan" size="sm" disabled={!manual} testID="live-browser-viewport-match" onPress={onMatch} />
+        <Button theme={theme} label={t("browserTools.fullWidth")} icon="Columns2" size="sm" disabled={!manual} testID="live-browser-fit-width" onPress={onFitWidth} />
       </View>
       {agentMode ? <MetaLine theme={theme} parts={[t("browserTools.switchToManualControlToAdjust")]} /> : null}
     </Group>
     <Group theme={theme} label={t("browserTools.deviceEmulation")} icon="MonitorSmartphone" tone="violet">
       <View style={wrap}>
-        <Button theme={theme} label={t("browserTools.iphone15Pro")} icon="Smartphone" size="sm" disabled={!manual} testID="server-browser-viewport-phone" onPress={() => onPreset('iphone')} />
-        <Button theme={theme} label={t("browserTools.desktopChrome")} icon="Monitor" size="sm" disabled={!manual} testID="server-browser-viewport-desktop" onPress={() => onPreset('desktop')} />
-        <Button theme={theme} label={t("browserTools.pixel7")} icon="Smartphone" size="sm" disabled={!manual} testID="server-browser-device-pixel" onPress={() => onPreset('pixel')} />
-        <Button theme={theme} label={t("browserTools.ipadPro11")} icon="Tablet" size="sm" disabled={!manual} testID="server-browser-device-ipad" onPress={() => onPreset('ipad')} />
+        <Button theme={theme} label={t("browserTools.iphone15Pro")} icon="Smartphone" size="sm" disabled={!manual} testID="live-browser-viewport-phone" onPress={() => onPreset('iphone')} />
+        <Button theme={theme} label={t("browserTools.desktopChrome")} icon="Monitor" size="sm" disabled={!manual} testID="live-browser-viewport-desktop" onPress={() => onPreset('desktop')} />
+        <Button theme={theme} label={t("browserTools.pixel7")} icon="Smartphone" size="sm" disabled={!manual} testID="live-browser-device-pixel" onPress={() => onPreset('pixel')} />
+        <Button theme={theme} label={t("browserTools.ipadPro11")} icon="Tablet" size="sm" disabled={!manual} testID="live-browser-device-ipad" onPress={() => onPreset('ipad')} />
       </View>
       <MetaLine theme={theme} numberOfLines={3} parts={[viewport ? t("browserTools.formatted", { value1: viewport.width, value2: viewport.height }) : null, devicePreset === 'iphone' ? t("browserTools.iphoneDpr3Touch") : devicePreset === 'pixel' ? t("browserTools.pixelDpr2625Touch") : devicePreset === 'ipad' ? t("browserTools.ipadDpr2Touch") : devicePreset === 'desktop' ? t("browserTools.desktopDpr1Mouse") : t("browserTools.customSize"), t("browserTools.presetsSetSizePixelRatioTouchAnd")]} />
       <Badge theme={theme} tone="info" icon="Users" label={t("browserTools.clientsWatching", { count: viewerCount ?? 0 })} />
     </Group>
     <Group theme={theme} label={t("browserTools.transfer")} icon="ArrowDownUp" tone="blue">
-      <View testID="server-browser-frame-metrics" style={{ gap: space.xs }}>
+      <View testID="live-browser-frame-metrics" style={{ gap: space.xs }}>
         <MetaLine theme={theme} numberOfLines={2} parts={[viewport ? t("browserTools.page", { value1: viewport.width, value2: viewport.height }) : null, scale > 0 ? t("browserTools.display", { value1: Math.round(scale * 100) }) : null, metrics ? t("browserTools.requestMs", { value1: metrics.latency }) : t("browserTools.measuring"), metrics?.interval ? t("browserTools.intervalSeconds", { value1: (metrics.interval / 1000).toFixed(1) }) : null, metrics ? (metrics.kilobytes !== null ? t("browserTools.aboutKb", { value1: compactNumber(metrics.kilobytes) }) : t("browserTools.viewUnchanged")) : null]} />
         {metrics?.degraded ? <Badge theme={theme} tone="warning" icon="Gauge" label={t("browserTools.slowNetworkQualityTemporarilyReduced")} /> : null}
       </View>
       <View style={wrap}>
-        <Button theme={theme} label={paused ? t("browserTools.resumeView") : t("browserTools.pauseView")} icon={paused ? 'Play' : 'Pause'} size="sm" tone={paused ? 'success' : undefined} testID="server-browser-pause" onPress={onTogglePause} />
-        <Button theme={theme} label={t("browserTools.refreshView")} icon="RefreshCw" size="sm" testID="server-browser-refresh-frame" onPress={onRefresh} />
+        <Button theme={theme} label={paused ? t("browserTools.resumeView") : t("browserTools.pauseView")} icon={paused ? 'Play' : 'Pause'} size="sm" tone={paused ? 'success' : undefined} testID="live-browser-pause" onPress={onTogglePause} />
+        <Button theme={theme} label={t("browserTools.refreshView")} icon="RefreshCw" size="sm" testID="live-browser-refresh-frame" onPress={onRefresh} />
       </View>
     </Group>
   </Sheet>;
@@ -208,15 +208,15 @@ export function ReadingSheet({ theme, open, onClose, mode, onMode, query, onQuer
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
       <SearchField theme={theme} value={query} onChangeText={onQuery} onSubmit={onRun} placeholder={t("browserTools.keywordsOptional")} accessibilityLabel={t("browserTools.searchPageKeywords")} />
-      <Button theme={theme} label={query.trim() ? t("browserTools.search") : t("browserTools.read")} variant="primary" busy={busy} disabled={!canRun} testID="server-browser-reading-run" onPress={onRun} />
+      <Button theme={theme} label={query.trim() ? t("browserTools.search") : t("browserTools.read")} variant="primary" busy={busy} disabled={!canRun} testID="live-browser-reading-run" onPress={onRun} />
     </View>
     {error ? <Banner theme={theme} tone="danger" message={error} /> : null}
     {reading ? <View style={{ gap: space.sm, paddingTop: space.xs }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
         <Text numberOfLines={2} style={{ flex: 1, color: colors.foreground, fontSize: fontSize.title, fontWeight: '500' }}>{reading.title || t("browserTools.currentPage")}</Text>
-        {reading.truncated ? <View testID="server-browser-reading-truncated"><Badge theme={theme} tone="info" icon="Scissors" label={t("browserTools.first16000CharactersShown")} /></View> : null}
+        {reading.truncated ? <View testID="live-browser-reading-truncated"><Badge theme={theme} tone="info" icon="Scissors" label={t("browserTools.first16000CharactersShown")} /></View> : null}
       </View>
-      <Text testID="server-browser-reading-result" selectable style={{ color: colors.foreground, fontSize: fontSize.content, lineHeight: 24 }}>{readable(reading.content) || t("browserTools.noMatchingContent")}</Text>
+      <Text testID="live-browser-reading-result" selectable style={{ color: colors.foreground, fontSize: fontSize.content, lineHeight: 24 }}>{readable(reading.content) || t("browserTools.noMatchingContent")}</Text>
     </View> : null}
   </Sheet>;
 }
@@ -228,8 +228,8 @@ export function DiagnosticsSheet({ theme, open, onClose, health, checks, onRun, 
 }) {
   const { colors } = theme;
   return <Sheet title={t("browserTools.pageDiagnostics")} open={open} onClose={onClose}>
-    <View style={{ flexDirection: 'row' }}><Button theme={theme} label={t("browserTools.checkCurrentPage")} icon="Stethoscope" variant="primary" busy={busy} disabled={!canRun} testID="server-browser-diagnostics-run" onPress={onRun} /></View>
-    {health ? <View testID="server-browser-diagnostics-result" style={{ gap: space.sm }}>
+    <View style={{ flexDirection: 'row' }}><Button theme={theme} label={t("browserTools.checkCurrentPage")} icon="Stethoscope" variant="primary" busy={busy} disabled={!canRun} testID="live-browser-diagnostics-run" onPress={onRun} /></View>
+    {health ? <View testID="live-browser-diagnostics-result" style={{ gap: space.sm }}>
       {health.state === 'login_required' ? <Banner theme={theme} tone="orange" icon="LogIn" message={t("browserTools.logInOnThePageThenHand", { value1: health.summary })} action={manual ? undefined : { get label() { return t("browserTools.takeManualControl"); }, onPress: onTakeOver }} />
         : <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <StateGlyph theme={theme} look={healthLooks[health.state]} size={16} />
@@ -265,7 +265,7 @@ export function ResourcesSheet({ theme, open, onClose, session, uptimeSeconds, m
 }) {
   const { colors } = theme, runtime = session?.runtime, settings = session?.settings;
   return <Sheet title={t("browserTools.resourcesAndRecovery")} open={open} onClose={onClose}>
-    <View testID="server-browser-runtime">
+    <View testID="live-browser-runtime">
       <Fact theme={theme} label={t("browserTools.uptime")} icon="Timer" tone="blue" value={formatDuration(uptimeSeconds * 1000) || t("browserTools.formatted2")} />
       <Fact theme={theme} label={t("browserTools.automaticRecovery")} icon="LifeBuoy" tone={runtime?.recoveryCount ? 'amber' : 'green'} value={runtime?.lastRecoveredAt ? t("browserTools.recoveryCountWithLast", { count: runtime.recoveryCount || 0, time: relativeTime(runtime.lastRecoveredAt) }) : t("browserTools.recoveryCount", { count: runtime?.recoveryCount || 0 })} />
       <Fact theme={theme} label={t("browserTools.generatedFiles")} icon="Files" tone="indigo" value={t("browserTools.filesMb", { count: runtime?.artifactCount || 0, value2: ((runtime?.artifactBytes || 0) / 1048576).toFixed(1) })} />
@@ -277,10 +277,10 @@ export function ResourcesSheet({ theme, open, onClose, session, uptimeSeconds, m
         <Text style={{ color: colors.foreground, fontSize: fontSize.body }}>{t("browserTools.recoverAutomaticallyIfTheBrowserExitsUnexpectedly")}</Text>
         {agentMode ? <MetaLine theme={theme} parts={[t("browserTools.switchToManualControlToChange")]} /> : null}
       </View>
-      <Switch testID="server-browser-auto-recover" accessibilityLabel={t("browserTools.automaticRecovery")} value={!!settings?.autoRecover} disabled={!manual} onValueChange={onAutoRecover}
+      <Switch testID="live-browser-auto-recover" accessibilityLabel={t("browserTools.automaticRecovery")} value={!!settings?.autoRecover} disabled={!manual} onValueChange={onAutoRecover}
         trackColor={{ false: colors.border, true: colors.accent }} thumbColor={colors.accentForeground} {...webSwitchColors(colors.accent, colors.accentForeground)} />
     </View>
-    <View style={{ flexDirection: 'row' }}><Button theme={theme} label={t("browserTools.cleanUpExpiredFiles")} icon="Trash2" size="sm" disabled={!manual} testID="server-browser-cleanup" onPress={onCleanup} /></View>
+    <View style={{ flexDirection: 'row' }}><Button theme={theme} label={t("browserTools.cleanUpExpiredFiles")} icon="Trash2" size="sm" disabled={!manual} testID="live-browser-cleanup" onPress={onCleanup} /></View>
   </Sheet>;
 }
 
@@ -292,7 +292,7 @@ export function AgentSheet({ theme, open, onClose, profiles, profileId, onProfil
     {profiles.length ? <View style={{ gap: space.xxs, marginHorizontal: -space.sm }}>
       {profiles.map((profile) => {
         const selected = profile.id === profileId;
-        return <Pressable key={profile.id} testID={`server-browser-profile-${profile.id}`} accessibilityRole="radio" accessibilityLabel={profile.name} accessibilityState={{ selected, checked: selected }} aria-checked={selected} onPress={() => onProfile(profile.id)}
+        return <Pressable key={profile.id} testID={`live-browser-profile-${profile.id}`} accessibilityRole="radio" accessibilityLabel={profile.name} accessibilityState={{ selected, checked: selected }} aria-checked={selected} onPress={() => onProfile(profile.id)}
           style={(state) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.md, borderWidth: hairline, borderColor: selected ? hue(theme, agentHue, 'line') : 'transparent', backgroundColor: selected ? hue(theme, agentHue, 'soft') : (state as Interaction).hovered || state.pressed ? colors.surface1 : 'transparent' })}>
           <Icon name={selected ? 'CircleCheck' : 'Circle'} size={16} color={selected ? hue(theme, agentHue) : colors.foregroundMuted} />
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -302,7 +302,7 @@ export function AgentSheet({ theme, open, onClose, profiles, profileId, onProfil
         </Pressable>;
       })}
     </View> : null}
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}><Button theme={theme} label={t("browserTools.connect")} icon="Bot" variant="primary" busy={busy} disabled={!canConnect} testID="server-browser-agent-open" onPress={onConnect} /></View>
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}><Button theme={theme} label={t("browserTools.connect")} icon="Bot" variant="primary" busy={busy} disabled={!canConnect} testID="live-browser-agent-open" onPress={onConnect} /></View>
   </Sheet>;
 }
 
@@ -314,7 +314,7 @@ export function StopSheet({ theme, open, onClose, onConfirm }: { theme: Theme; o
     </View>
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
       <Button theme={theme} label={t("browserTools.cancel")} variant="ghost" onPress={onClose} />
-      <Button theme={theme} label={t("browserTools.closeBrowser")} variant="danger" testID="server-browser-stop-confirm" onPress={onConfirm} />
+      <Button theme={theme} label={t("browserTools.closeBrowser")} variant="danger" testID="live-browser-stop-confirm" onPress={onConfirm} />
     </View>
   </Sheet>;
 }
@@ -331,7 +331,7 @@ export function WorkspacePickerSheet({ theme, open, onClose, workspaces, running
   }, [workspaces, filter, running]);
   return <ListSheet title={t("browserTools.openWorkspaceBrowser")} open={open} onClose={() => { setFilter(''); onClose(); }}>
     <View style={{ paddingHorizontal: space.xs, paddingBottom: space.xs }}><SearchField theme={theme} value={filter} onChangeText={setFilter} placeholder={t("browserTools.searchProjectsOrWorkspaces")} accessibilityLabel={t("browserTools.searchWorkspaces")} /></View>
-    {choices.map((workspace) => <Row key={workspace.id} theme={theme} testID={`server-browser-workspace-${workspace.id}`} title={workspace.title} titleLines={1} selected={workspace.id === selectedId}
+    {choices.map((workspace) => <Row key={workspace.id} theme={theme} testID={`live-browser-workspace-${workspace.id}`} title={workspace.title} titleLines={1} selected={workspace.id === selectedId}
       accessibilityLabel={t("browserTools.formatted3", { value1: workspace.projectTitle || t("browserTools.untitledProject"), value2: workspace.title })}
       leading={<ProjectMark theme={theme} name={projectColorIdentity(workspace)} size={20} />}
       trailing={workspace.id === selectedId ? <Badge theme={theme} tone="info" icon="Eye" label={t("browserTools.viewing")} /> : running.has(workspace.id) ? <Badge theme={theme} tone="success" icon="Play" label={t("browserTools.started")} /> : undefined}
@@ -350,11 +350,11 @@ export function DialogSheet({ theme, open, onClose, dialog, manual, busy, onTake
   return <Sheet title={t("browserTools.pageDialog")} open={open} onClose={onClose}>
     <Banner theme={theme} tone="warning" icon="MessageSquareWarning" message={dialog.type === 'prompt' ? t("browserTools.thePageIsWaitingForInput") : dialog.type === 'confirm' || dialog.type === 'beforeunload' ? t("browserTools.thePageIsWaitingForConfirmation") : t("browserTools.pageAlert")} />
     <Text selectable style={{ color: theme.colors.foreground, fontSize: fontSize.body, lineHeight: 22 }}>{dialog.message || t("browserTools.thePageProvidedNoMessage")}</Text>
-    {dialog.type === 'prompt' ? <TextInput testID="server-browser-dialog-input" accessibilityLabel={t("browserTools.pageDialogInput")} value={value} onChangeText={setValue} editable={manual && !busy} maxLength={10000} placeholder={t("browserTools.enterAResponse")} placeholderTextColor={theme.colors.foregroundMuted} style={{ color: theme.colors.foreground, backgroundColor: theme.colors.surface1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: radius.md, padding: space.md, minHeight: 44 }} /> : null}
+    {dialog.type === 'prompt' ? <TextInput testID="live-browser-dialog-input" accessibilityLabel={t("browserTools.pageDialogInput")} value={value} onChangeText={setValue} editable={manual && !busy} maxLength={10000} placeholder={t("browserTools.enterAResponse")} placeholderTextColor={theme.colors.foregroundMuted} style={{ color: theme.colors.foreground, backgroundColor: theme.colors.surface1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: radius.md, padding: space.md, minHeight: 44 }} /> : null}
     {!manual ? <Banner theme={theme} tone="info" message={t("browserTools.theAgentControlsTheBrowserLetIt")} action={{ get label() { return t("browserTools.takeManualControl"); }, onPress: onTakeOver }} /> : null}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
-      {dialog.type !== 'alert' ? <Button theme={theme} label={t("browserTools.cancel")} disabled={!manual || busy} testID="server-browser-dialog-cancel" onPress={() => onRespond(false)} /> : null}
-      <Button theme={theme} label={t("browserTools.confirm")} variant="primary" disabled={!manual || busy} testID="server-browser-dialog-confirm" onPress={() => onRespond(true, dialog.type === 'prompt' ? value : undefined)} />
+      {dialog.type !== 'alert' ? <Button theme={theme} label={t("browserTools.cancel")} disabled={!manual || busy} testID="live-browser-dialog-cancel" onPress={() => onRespond(false)} /> : null}
+      <Button theme={theme} label={t("browserTools.confirm")} variant="primary" disabled={!manual || busy} testID="live-browser-dialog-confirm" onPress={() => onRespond(true, dialog.type === 'prompt' ? value : undefined)} />
     </View>
     <MetaLine theme={theme} numberOfLines={2} parts={[t("browserTools.closingThisPanelDoesNotAnswerThe")]} />
   </Sheet>;
@@ -390,7 +390,7 @@ export function OrphansSheet({ theme, open, onClose, items, loading, error, stop
         <View style={{ width: 14, height: 14, alignItems: 'center', justifyContent: 'center' }}><Ping size={8} color={toneColor(theme, 'warning', 'mark')} /><StatusDot theme={theme} tone="warning" /></View>
         {name(item)}
         <Badge theme={theme} tone="warning" icon="Cpu" label={item.pid ? t("browserTools.process", { value1: item.pid }) : t("browserTools.awaitingCleanup")} />
-        <Button theme={theme} label={t("browserTools.stop")} icon="Power" variant="danger" size="sm" busy={stopping === item.workspaceId} disabled={!!stopping || !!deleting} testID={`server-browser-stop-orphan-${item.workspaceId}`} onPress={() => onStop(item.workspaceId)} />
+        <Button theme={theme} label={t("browserTools.stop")} icon="Power" variant="danger" size="sm" busy={stopping === item.workspaceId} disabled={!!stopping || !!deleting} testID={`live-browser-stop-orphan-${item.workspaceId}`} onPress={() => onStop(item.workspaceId)} />
       </View>)}
     </Group> : null}
     {saved.length ? <Group theme={theme} label={t("browserTools.savedBrowserData", { value1: saved.length, value2: formatBytes(total) })} icon="HardDrive" tone="red">
@@ -398,13 +398,13 @@ export function OrphansSheet({ theme, open, onClose, items, loading, error, stop
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <Icon name="KeyRound" size={14} color={toneColor(theme, 'danger', 'mark')} />
           {name(item)}
-          {confirming === item.workspaceId ? null : <Button theme={theme} label={t("browserTools.deleteData")} icon="Trash2" tone="danger" size="sm" disabled={!!deleting || !!stopping} testID={`server-browser-delete-orphan-${item.workspaceId}`} onPress={() => setConfirming(item.workspaceId)} />}
+          {confirming === item.workspaceId ? null : <Button theme={theme} label={t("browserTools.deleteData")} icon="Trash2" tone="danger" size="sm" disabled={!!deleting || !!stopping} testID={`live-browser-delete-orphan-${item.workspaceId}`} onPress={() => setConfirming(item.workspaceId)} />}
         </View>
         {confirming === item.workspaceId ? <View style={{ gap: space.sm }}>
           <Banner theme={theme} tone="danger" icon="TriangleAlert" message={t("browserTools.thisPermanentlyDeletesTheWorkspaceBrowserS")} />
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
             <Button theme={theme} label={t("browserTools.cancel")} variant="ghost" size="sm" onPress={() => setConfirming(null)} />
-            <Button theme={theme} label={t("browserTools.confirmDeletion")} icon="Trash2" variant="danger" size="sm" busy={deleting === item.workspaceId} disabled={!!deleting} testID={`server-browser-delete-orphan-confirm-${item.workspaceId}`} onPress={() => onDelete(item.workspaceId)} />
+            <Button theme={theme} label={t("browserTools.confirmDeletion")} icon="Trash2" variant="danger" size="sm" busy={deleting === item.workspaceId} disabled={!!deleting} testID={`live-browser-delete-orphan-confirm-${item.workspaceId}`} onPress={() => onDelete(item.workspaceId)} />
           </View>
         </View> : null}
       </View>)}
@@ -438,22 +438,22 @@ export function ProfileSheet({ theme, open, onClose, activeProfile, forkedFrom, 
             <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: fontSize.body, fontWeight: current ? '600' : '400' }}>{item.name}</Text>
             {item.name !== 'isolated' ? <MetaLine theme={theme} parts={[t("browserUi.profileMeta", { cookies: item.cookieCount, origins: item.originCount })]} /> : null}
           </View>
-          {!current ? <Button theme={theme} label={t("browserUi.profileSwitchAction")} size="sm" disabled={busy} testID={`server-browser-profile-switch-${item.name}`} onPress={() => onSwitch(item.name)} /> : null}
-          {canDelete ? <Button theme={theme} label={t("browserUi.profileDeleteAction")} icon="Trash2" variant="ghost" tone="danger" size="sm" disabled={busy} testID={`server-browser-profile-delete-${item.name}`} onPress={() => onDelete(item.name)} /> : null}
+          {!current ? <Button theme={theme} label={t("browserUi.profileSwitchAction")} size="sm" disabled={busy} testID={`live-browser-profile-switch-${item.name}`} onPress={() => onSwitch(item.name)} /> : null}
+          {canDelete ? <Button theme={theme} label={t("browserUi.profileDeleteAction")} icon="Trash2" variant="ghost" tone="danger" size="sm" disabled={busy} testID={`live-browser-profile-delete-${item.name}`} onPress={() => onDelete(item.name)} /> : null}
         </View>;
       })}
     </View>
     <View style={{ gap: space.xs, borderTopWidth: hairline, borderTopColor: colors.border, paddingTop: space.sm }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: fontSize.small }}>{t("browserUi.profileSwitchPrompt")}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-        <TextInput testID="server-browser-profile-input" value={draft} onChangeText={setDraft} editable={!busy} placeholder={t("browserUi.profileNamePlaceholder")} placeholderTextColor={colors.foregroundMuted}
+        <TextInput testID="live-browser-profile-input" value={draft} onChangeText={setDraft} editable={!busy} placeholder={t("browserUi.profileNamePlaceholder")} placeholderTextColor={colors.foregroundMuted}
           style={{ flex: 1, minWidth: 0, color: colors.foreground, backgroundColor: colors.surface1, borderWidth: hairline, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: space.sm, height: 34, fontSize: fontSize.small }} />
-        <Button theme={theme} label={t("browserUi.profileSwitchAction")} variant="primary" size="sm" disabled={busy || !canCreate} testID="server-browser-profile-create" onPress={() => { if (canCreate) { onSwitch(trimmed); setDraft(''); } }} />
+        <Button theme={theme} label={t("browserUi.profileSwitchAction")} variant="primary" size="sm" disabled={busy || !canCreate} testID="live-browser-profile-create" onPress={() => { if (canCreate) { onSwitch(trimmed); setDraft(''); } }} />
       </View>
     </View>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, borderTopWidth: hairline, borderTopColor: colors.border, paddingTop: space.sm }}>
-      <Button theme={theme} label={t("browserUi.profileForkAction")} icon="GitFork" size="sm" disabled={busy} testID="server-browser-profile-fork" onPress={() => onFork(activeProfile === 'isolated' ? 'default' : activeProfile)} />
-      <Button theme={theme} label={t("browserUi.profileClearAction")} icon="Trash2" tone="danger" size="sm" disabled={busy} testID="server-browser-profile-clear" onPress={onClear} />
+      <Button theme={theme} label={t("browserUi.profileForkAction")} icon="GitFork" size="sm" disabled={busy} testID="live-browser-profile-fork" onPress={() => onFork(activeProfile === 'isolated' ? 'default' : activeProfile)} />
+      <Button theme={theme} label={t("browserUi.profileClearAction")} icon="Trash2" tone="danger" size="sm" disabled={busy} testID="live-browser-profile-clear" onPress={onClear} />
     </View>
   </Sheet>;
 }

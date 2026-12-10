@@ -22,10 +22,10 @@ type ServerWithAddHook=PluginServerContext&{
  addHook?:(name:'agent.open.before',handler:(event:{request:SessionOpenRequest})=>Promise<SessionOpenRequest|undefined>)=>()=>void;
 };
 const PARENT_AGENT_LABEL='paseo.parent-agent-id';
-const DEDICATED_BROWSER_LABEL='server-browser.workspace';
+const DEDICATED_BROWSER_LABEL='live-browser.workspace';
 
 export default function contribute(server:PluginServerContext,deps:{manager?:BrowserManager;directory?:WorkspaceDirectory;ports?:AgentPortService}={}){
- const locales=createLocaleService(server,{pluginId:'server-browser',builtins:BUILTIN_CATALOGS});
+ const locales=createLocaleService(server,{pluginId:'live-browser',builtins:BUILTIN_CATALOGS});
  registerClientChunks(server);
  const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode,homeUrl:DEFAULT_RUNTIME_SETTINGS.homeUrl}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
  if(!deps.manager)void manager.prepareBridge().catch(()=>{});
@@ -54,7 +54,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   if(request.purpose==='history'||request.background||!request.workspaceId)return;
   if(request.capabilities&&request.capabilities.mcpServers===false)return;
   if(request.labels?.[DEDICATED_BROWSER_LABEL])return;
-  if(request.mcpServers&&Object.hasOwn(request.mcpServers,'server_browser'))return;
+  if(request.mcpServers&&Object.hasOwn(request.mcpServers,'live_browser'))return;
   const cfg=await readRuntimeConfig();
   if(!cfg.attachToWorkspaceAgents)return;
   const isSubagent=Boolean(request.labels?.[PARENT_AGENT_LABEL]?.trim());
@@ -67,7 +67,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
    ...request,
    mcpServers:{
     ...(request.mcpServers??{}),
-    server_browser:{type:'stdio',command:process.execPath,args,...(env?{env}:{})},
+    live_browser:{type:'stdio',command:process.execPath,args,...(env?{env}:{})},
    },
   };
  });
@@ -88,7 +88,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
    for(const workspace of workspaces)remember(workspace);
    // Restore in the background: a slow site must not stall every panel RPC or Agent startup.
    // i18n-ignore: daemon log only.
-   void manager.restore(workspaces.map(item=>item.id)).catch(()=>console.warn('部分服务器浏览器未能恢复，请查看对应工作区的状态与诊断。'));
+   void manager.restore(workspaces.map(item=>item.id)).catch(()=>console.warn('部分 Live Browser 未能恢复，请查看对应工作区的状态与诊断。'));
   }).catch(error=>{restoreTask=undefined;throw error;});
   return restoreTask;
  };
@@ -96,7 +96,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  // MCP bridge waits for a restoring browser itself. No before('agent.session_open') hook: from Paseo 0.14 every start,
  // stop or reload of a plugin with one makes each open Agent session reopen (provider process restarted) before its next prompt.
  // i18n-ignore: daemon log only.
- const restoreSoon=(paseo:Paseo)=>{void restore(paseo).catch(()=>console.warn('服务器浏览器暂时无法核对工作区，将在下次面板或 Agent 活动时重试恢复。'));};
+ const restoreSoon=(paseo:Paseo)=>{void restore(paseo).catch(()=>console.warn('Live Browser 暂时无法核对工作区，将在下次面板或 Agent 活动时重试恢复。'));};
  const validate=async(paseo:Paseo,workspaceId:string)=>{remember(await directory.require(paseo,workspaceId));await restore(paseo);};
  const linkedState=async(paseo:Paseo,session:BrowserSession)=>{
   const {availability}=await agentDirectory.inspect(paseo,session.workspaceId,session.agentId);

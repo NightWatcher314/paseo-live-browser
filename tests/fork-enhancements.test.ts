@@ -62,7 +62,7 @@ test('buildCjkFontsConf generates valid fontconfig XML preferring detected CJK f
   assert.match(xml, /<family>monospace<\/family>/);
 });
 
-test('agent.open.before injects lazy server_browser MCP for interactive workspace agents and respects settings/exclusions', async () => {
+test('agent.open.before injects lazy live_browser MCP for interactive workspace agents and respects settings/exclusions', async () => {
   let settingsValues: Record<string, unknown> = {
     attachToWorkspaceAgents: true,
     attachSubagents: false,
@@ -75,7 +75,7 @@ test('agent.open.before injects lazy server_browser MCP for interactive workspac
     on: () => () => {},
     addHook: (name: string, handler: (event: { request: any }) => Promise<any>) => { hooks.set(name, handler); return () => hooks.delete(name); },
     registerSettings: (def: { id: string }) => ({
-      read: async () => ({ status: 'ready', revision: 'r1', values: def.id === 'server-browser-runtime' ? settingsValues : { language: 'zh-CN' } }),
+      read: async () => ({ status: 'ready', revision: 'r1', values: def.id === 'live-browser-runtime' ? settingsValues : { language: 'zh-CN' } }),
       subscribe: () => () => {},
     }),
     registerProvider: () => {},
@@ -113,19 +113,19 @@ test('agent.open.before injects lazy server_browser MCP for interactive workspac
     });
     assert.equal(prepared, 1);
     assert.deepEqual(directories, [['ws-1', '/work/project']]);
-    assert.equal(updated.mcpServers.server_browser.type, 'stdio');
-    assert.deepEqual(updated.mcpServers.server_browser.args, ['/data/mcp-bridge.mjs', '/data/ws-1/session.json', '--lazy', '--workspace', 'ws-1', '--cwd', '/work/project']);
+    assert.equal(updated.mcpServers.live_browser.type, 'stdio');
+    assert.deepEqual(updated.mcpServers.live_browser.args, ['/data/mcp-bridge.mjs', '/data/ws-1/session.json', '--lazy', '--workspace', 'ws-1', '--cwd', '/work/project']);
 
     // History, background, subagent, dedicated browser agent -> skipped
     assert.equal(await hook({ request: { agentId: 'a2', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', purpose: 'history' } }), undefined);
     assert.equal(await hook({ request: { agentId: 'a3', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', background: true, purpose: 'interactive' } }), undefined);
     assert.equal(await hook({ request: { agentId: 'a4', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', labels: { 'paseo.parent-agent-id': 'a1' }, purpose: 'interactive' } }), undefined);
-    assert.equal(await hook({ request: { agentId: 'a5', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', labels: { 'server-browser.workspace': 'ws-1' }, purpose: 'interactive' } }), undefined);
+    assert.equal(await hook({ request: { agentId: 'a5', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', labels: { 'live-browser.workspace': 'ws-1' }, purpose: 'interactive' } }), undefined);
 
     // Subagent opt-in works
     settingsValues = { ...settingsValues, attachSubagents: true };
     const subUpdated = await hook({ request: { agentId: 'a4', workspaceId: 'ws-1', provider: 'claude', cwd: '/work/project', labels: { 'paseo.parent-agent-id': 'a1' }, purpose: 'interactive', mcpServers: {} } });
-    assert.ok(subUpdated?.mcpServers?.server_browser);
+    assert.ok(subUpdated?.mcpServers?.live_browser);
 
     // Master toggle off skips all
     settingsValues = { ...settingsValues, attachToWorkspaceAgents: false };
@@ -146,7 +146,7 @@ test('lazy bridge lists tools without booting Chromium, auto-boots on first call
     try {
       // 1. initialize & tools/list succeed immediately while workspace browser is still idle
       const init = await bridge.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
-      assert.equal(init.serverInfo.name, 'server-browser');
+      assert.equal(init.serverInfo.name, 'live-browser');
       bridge.notify('notifications/initialized');
       const listed = await bridge.request('tools/list');
       const toolNames = (listed.tools as Array<{ name: string }>).map((item) => item.name);

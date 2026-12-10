@@ -87,7 +87,7 @@ test('unlinked or mismatched agents cannot impersonate a browser controller and 
   const running=item('running','project-one','running-agent',{agentStatus:'running'});
   const busy=item('busy','project-one','busy-agent',{busy:true});
   const permission=item('permission','project-one','permission-agent',{permission:true});
-  const demo=item('demo','project-one',null);demo.session.url='本地体验页';demo.session.title='服务器浏览器 · 互动体验';
+  const demo=item('demo','project-one',null);demo.session.url='本地体验页';demo.session.title='Live Browser · 互动体验';
   const tabs=buildAgentTabGroups([manual,demo,unavailable,running,busy,permission]).flatMap(group=>group.tabs);
   const byId=(id:string)=>tabs.find(tab=>tab.workspaceId===id)!;
   assert.equal(byId('manual').kind,'manual');assert.equal(byId('manual').title,'Synthetic page');assert.equal(byId('manual').agentId,null);

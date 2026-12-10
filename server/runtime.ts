@@ -6,10 +6,10 @@ import { blockedHostResolverRules } from './navigation';
 
 export type { BrowserEngine };
 /** Host runtime (Playwright, Playwright MCP, reader libraries, optional lib/ and fonts.conf); prepared once by scripts/setup-runtime.mjs. */
-export function defaultRuntimeRoot(env:NodeJS.ProcessEnv=process.env):string{return env.PASEO_SERVER_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-server-browser');}
-/** Optional engine override via PASEO_SERVER_BROWSER_ENGINE: system-chrome, full-chromium, or headless-shell. */
+export function defaultRuntimeRoot(env:NodeJS.ProcessEnv=process.env):string{return env.PASEO_LIVE_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-live-browser');}
+/** Optional engine override via PASEO_LIVE_BROWSER_ENGINE: system-chrome, full-chromium, or headless-shell. */
 export function browserEngineFromEnv(env:NodeJS.ProcessEnv=process.env):BrowserEngine|undefined{
- const value=env.PASEO_SERVER_BROWSER_ENGINE?.trim();
+ const value=env.PASEO_LIVE_BROWSER_ENGINE?.trim();
  return value==='system-chrome'||value==='full-chromium'||value==='headless-shell'?value:undefined;
 }
 /** Candidate system Chrome/Chromium paths per platform for the system-chrome engine. */
@@ -50,7 +50,7 @@ ${edits('monospace')}
 }
 /** Optional proxy for the shared Chromium only. Without it Chromium follows the daemon's HTTP(S)_PROXY / ALL_PROXY variables. */
 export function browserProxy(env:NodeJS.ProcessEnv=process.env):string|undefined{
- const value=env.PASEO_SERVER_BROWSER_PROXY?.trim();if(!value)return undefined;
+ const value=env.PASEO_LIVE_BROWSER_PROXY?.trim();if(!value)return undefined;
  if(/[\s\u0000-\u001f]/.test(value))throw new Error(t('runtime.invalidProxy'));
  // The value becomes a Chromium argument, which every local account can read in the process list.
  if(value.includes('@'))throw new Error(t('runtime.proxyCredentials'));
@@ -68,10 +68,10 @@ export function headlessShellExecutable(platform:NodeJS.Platform=process.platfor
 }
 /**
  * Chromium's own sandbox. auto (unset): on, and if Chromium cannot start with it, off with a warning in page diagnostics.
- * PASEO_SERVER_BROWSER_SANDBOX=1 always on (start fails where unsupported); 0 always off.
+ * PASEO_LIVE_BROWSER_SANDBOX=1 always on (start fails where unsupported); 0 always off.
  */
 export type SandboxMode='auto'|'on'|'off';
-export function browserSandboxMode(env:NodeJS.ProcessEnv=process.env):SandboxMode{const value=env.PASEO_SERVER_BROWSER_SANDBOX?.trim();return value==='1'?'on':value==='0'?'off':'auto';}
+export function browserSandboxMode(env:NodeJS.ProcessEnv=process.env):SandboxMode{const value=env.PASEO_LIVE_BROWSER_SANDBOX?.trim();return value==='1'?'on':value==='0'?'off':'auto';}
 export function chromiumArguments(options:{profileDir:string;width:number;height:number;proxy?:string;sandbox?:boolean;headlessNew?:boolean}):string[]{
  return [options.headlessNew?'--headless=new':'--headless',...(options.headlessNew?['--disable-blink-features=AutomationControlled','--force-device-scale-factor=2']:[]),...(options.sandbox?[]:['--no-sandbox']),'--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update',
   '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--host-resolver-rules=${blockedHostResolverRules()}`,...(options.proxy?[`--proxy-server=${options.proxy}`]:[]),`--user-data-dir=${options.profileDir}`,`--window-size=${options.width},${options.height}`,'about:blank'];

@@ -46,8 +46,8 @@ test('workspacePanelParamsSchema, formatWorkspaceTabTitle, and normalizeSlashBro
   assert.equal(normalizeSlashBrowserUrl('localhost:8080'), 'https://localhost:8080');
   assert.equal(normalizeSlashBrowserUrl('not a url with spaces'), null);
 
-  assert.equal(isBrowserPanelId('server-browser'), true);
-  assert.equal(isBrowserPanelId('server-browser/server-browser'), true);
+  assert.equal(isBrowserPanelId('live-browser'), true);
+  assert.equal(isBrowserPanelId('live-browser/live-browser'), true);
   assert.equal(isBrowserPanelId('paseo/agent'), false);
 });
 
@@ -69,9 +69,9 @@ test('openWorkspaceBrowserPanel routes explorer/focused/background via workspace
   openWorkspaceBrowserPanel(client, 'ws-1', { location: 'workspace', params: { url: 'https://paseo.sh' } });
 
   assert.deepEqual(calls, [
-    { workspaceId: 'ws-1', target: { panelId: 'server-browser' }, options: { placement: { type: 'focused' }, intent: 'background' } },
-    { workspaceId: 'ws-1', target: { panelId: 'server-browser' }, options: { placement: { type: 'explorer' }, intent: 'reveal' } },
-    { workspaceId: 'ws-1', target: { panelId: 'server-browser', params: { url: 'https://paseo.sh' } }, options: { placement: { type: 'focused' }, intent: 'reveal' } },
+    { workspaceId: 'ws-1', target: { panelId: 'live-browser' }, options: { placement: { type: 'focused' }, intent: 'background' } },
+    { workspaceId: 'ws-1', target: { panelId: 'live-browser' }, options: { placement: { type: 'explorer' }, intent: 'reveal' } },
+    { workspaceId: 'ws-1', target: { panelId: 'live-browser', params: { url: 'https://paseo.sh' } }, options: { placement: { type: 'focused' }, intent: 'reveal' } },
   ]);
 });
 
@@ -112,7 +112,7 @@ test('contributeWorkspaceBrowserAutomation auto-opens in background, respects ma
       },
       open(_target: unknown, options?: { placement?: unknown; intent?: unknown }) {
         openCalls.push({ workspaceId, placement: options?.placement, intent: options?.intent });
-        layoutTabs.set(workspaceId, [{ id: 'tab-browser', panelId: 'server-browser/server-browser' }]);
+        layoutTabs.set(workspaceId, [{ id: 'tab-browser', panelId: 'live-browser/live-browser' }]);
         notifyLayout(workspaceId);
         return { tabId: 'tab-browser', paneId: 'pane-main' };
       },
@@ -174,8 +174,8 @@ test('contributeWorkspaceBrowserAutomation auto-opens in background, respects ma
 
 test('restored browser tabs are closed once when their browser is not running', async () => {
   const tabs = new Map<string, WorkspaceLayoutTab[]>([
-    ['idle', [{ id: 'chat', panelId: 'paseo/agent' }, { id: 'stale', panelId: 'server-browser/server-browser' }]],
-    ['running', [{ id: 'live', panelId: 'server-browser/server-browser' }]],
+    ['idle', [{ id: 'chat', panelId: 'paseo/agent' }, { id: 'stale', panelId: 'live-browser/live-browser' }]],
+    ['running', [{ id: 'live', panelId: 'live-browser/live-browser' }]],
     ['later', []],
   ]);
   const listeners = new Map<string, () => void>();
@@ -203,20 +203,20 @@ test('restored browser tabs are closed once when their browser is not running', 
   assert.equal(listeners.has('idle'), false, 'a checked workspace is not watched any longer');
 
   // A layout that hydrates later is checked when its tabs arrive.
-  tabs.set('later', [{ id: 'late-stale', panelId: 'server-browser/server-browser' }]);
+  tabs.set('later', [{ id: 'late-stale', panelId: 'live-browser/live-browser' }]);
   listeners.get('later')?.();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(closed, ['stale', 'late-stale']);
 
   // A tab opened in this run is never swept.
-  tabs.set('idle', [{ id: 'fresh', panelId: 'server-browser/server-browser' }]);
+  tabs.set('idle', [{ id: 'fresh', panelId: 'live-browser/live-browser' }]);
   automation.clearDismissal('idle');
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(closed, ['stale', 'late-stale']);
   automation.dispose();
 });
 
-test('server browser.agent_activity subscription pushes events, respects autoOpenTab=off, and cleans up on abort', async () => {
+test('Live Browser.agent_activity subscription pushes events, respects autoOpenTab=off, and cleans up on abort', async () => {
   let settingsValues = {
     attachToWorkspaceAgents: true,
     attachSubagents: false,
@@ -236,9 +236,9 @@ test('server browser.agent_activity subscription pushes events, respects autoOpe
     },
     on: () => () => {},
     registerSettings: (def: { id: string }) => ({
-      read: async () => ({ status: 'ready', revision: 'r1', values: def.id === 'server-browser-runtime' ? settingsValues : { language: 'zh-CN' } }),
+      read: async () => ({ status: 'ready', revision: 'r1', values: def.id === 'live-browser-runtime' ? settingsValues : { language: 'zh-CN' } }),
       subscribe: (listener: (state: any) => void) => {
-        if (def.id === 'server-browser-runtime') settingsListener = listener;
+        if (def.id === 'live-browser-runtime') settingsListener = listener;
         return () => {};
       },
     }),

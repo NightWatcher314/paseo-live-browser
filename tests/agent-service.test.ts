@@ -54,10 +54,10 @@ test('a browser Agent uses the selected profile and gets only the shared-browser
   assert.equal(created.length, 1);
   const { config, title, labels } = created[0];
   assert.equal(config.provider, 'codex/gpt-5');
-  assert.equal(title, '共享服务器浏览器');
-  assert.deepEqual(labels, { 'server-browser.workspace': 'ws-1' });
-  assert.deepEqual(Object.keys(config.mcpServers), ['server_browser']);
-  assert.deepEqual(config.mcpServers.server_browser, { type: 'stdio', command: process.execPath, args: ['/data/mcp-bridge.mjs', '/data/ws-1/session.json'], alwaysLoad: true });
+  assert.equal(title, '共享 Live Browser');
+  assert.deepEqual(labels, { 'live-browser.workspace': 'ws-1' });
+  assert.deepEqual(Object.keys(config.mcpServers), ['live_browser']);
+  assert.deepEqual(config.mcpServers.live_browser, { type: 'stdio', command: process.execPath, args: ['/data/mcp-bridge.mjs', '/data/ws-1/session.json'], alwaysLoad: true });
   assert.deepEqual(linked, ['agent-1']);
   assert.deepEqual(actions, [{ kind: 'mode', mode: 'agent' }]);
   assert.equal(sent.length, 1, 'one short setup message, no browsing task');
@@ -67,7 +67,7 @@ test('Electron starts the shared browser bridge in Node mode', async (t) => {
   stubProperty(t, process, 'versions', { ...process.versions, electron: '42.0.0' });
   const { service, paseo, created } = fixture([], [ready('codex', ['model'])]);
   await service.create(paseo, 'ws-1');
-  assert.deepEqual(created[0].config.mcpServers.server_browser.env, { ELECTRON_RUN_AS_NODE: '1' });
+  assert.deepEqual(created[0].config.mcpServers.live_browser.env, { ELECTRON_RUN_AS_NODE: '1' });
 });
 
 test('without a selection the first usable profile is used, whatever its name', async () => {

@@ -9,7 +9,7 @@ const agent=(extra:Record<string,unknown>={})=>({id:'agent-one',workspaceId:'one
 test('linked Agent availability distinguishes a confirmed absence from a failed lookup without loading sessions',async()=>{
   let entries=[{agent:agent()}],fail=false,calls=0;
   const paseo={agents:{
-    list:async(input:{filter:{includeArchived:boolean;labels:Record<string,string>}})=>{calls++;assert.equal(input.filter.includeArchived,true);assert.equal(input.filter.labels['server-browser.workspace'],'one');if(fail)throw new Error('connection lost');return {entries,pageInfo:{hasMore:false}};},
+    list:async(input:{filter:{includeArchived:boolean;labels:Record<string,string>}})=>{calls++;assert.equal(input.filter.includeArchived,true);assert.equal(input.filter.labels['live-browser.workspace'],'one');if(fail)throw new Error('connection lost');return {entries,pageInfo:{hasMore:false}};},
     ref:()=>{throw new Error('metadata polling must not load an Agent');},
   }} as unknown as Paseo;
   const directory=new BrowserAgentDirectory();

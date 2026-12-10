@@ -19,34 +19,34 @@ import { t } from './shared/text';
 
 /** Keep older hosts usable while 0.11 owns the screen's Chinese title and URL. */
 function openBrowser(host: Pick<PluginCommandCapabilities, 'openScreen' | 'openSurface'>) {
-  if (typeof host.openScreen === 'function') host.openScreen({ screenId: 'server-browser' });
-  else host.openSurface('server-browser');
+  if (typeof host.openScreen === 'function') host.openScreen({ screenId: 'live-browser' });
+  else host.openSurface('live-browser');
 }
 function BrowserSidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
   useI18n();
-  return <SidebarRow icon="MonitorSmartphone" label={t('boot.name')} active={currentScreen?.screenId === 'server-browser'} onPress={() => openScreen({ screenId: 'server-browser' })} />;
+  return <SidebarRow icon="MonitorSmartphone" label={t('boot.name')} active={currentScreen?.screenId === 'live-browser'} onPress={() => openScreen({ screenId: 'live-browser' })} />;
 }
 export default function contribute(client: PluginClientContext) {
   const cleanups: Array<() => void> = [];
   // Only views opened later need the full catalog; the resident stub draws boot text.
-  const i18n = createClientI18n(client, { pluginId: 'server-browser', boot: { 'zh-CN': { boot: bootZh }, en: { boot: bootEn } }, load: 'lazy' });
+  const i18n = createClientI18n(client, { pluginId: 'live-browser', boot: { 'zh-CN': { boot: bootZh }, en: { boot: bootEn } }, load: 'lazy' });
   const lifetime = createChunkLifetime();
   const lazy = lazySurfaces(client, { rpc: getClientChunk, manifest: UI_CHUNK, label: () => t('boot.name'), text: i18n });
-  const Browser = lazy('server-browser'), Workspace = lazy('workspace-browser');
-  const ServerBrowserSurface = (props: any) => <Browser {...props} chunkLifetime={lifetime} />;
+  const Browser = lazy('live-browser'), Workspace = lazy('workspace-browser');
+  const LiveBrowserSurface = (props: any) => <Browser {...props} chunkLifetime={lifetime} />;
   const WorkspacePanel = (props: WorkspacePanelPropsV2) => (
     <WorkspaceBrowserTabHost {...props} WorkspaceComponent={Workspace} chunkLifetime={lifetime} />
   );
   const extendedClient = client as ClientWithWorkspaceTabs;
   cleanups.push(typeof client.addScreen === 'function'
-    ? client.addScreen({ id: 'server-browser', title: () => t('boot.name'), Component: ServerBrowserSurface })
-    : client.addSurface('server-browser', ServerBrowserSurface));
+    ? client.addScreen({ id: 'live-browser', title: () => t('boot.name'), Component: LiveBrowserSurface })
+    : client.addSurface('live-browser', LiveBrowserSurface));
   cleanups.push(typeof client.addSidebarHeaderItem === 'function'
-    ? client.addSidebarHeaderItem({ id: 'server-browser', title: t('boot.name'), Component: BrowserSidebar })
-    : client.addSidebarItem({ id: 'server-browser', title: t('boot.name'), icon: 'MonitorSmartphone', surface: 'server-browser' }));
+    ? client.addSidebarHeaderItem({ id: 'live-browser', title: t('boot.name'), Component: BrowserSidebar })
+    : client.addSidebarItem({ id: 'live-browser', title: t('boot.name'), icon: 'MonitorSmartphone', surface: 'live-browser' }));
   const registerWorkspacePanel = client.addWorkspacePanel as unknown as (config: Record<string, unknown>) => () => void;
   cleanups.push(registerWorkspacePanel({
-    id: 'server-browser',
+    id: 'live-browser',
     title: t('boot.name'),
     icon: 'MonitorSmartphone',
     locations: ['workspace', 'explorer'],
@@ -59,7 +59,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(client.addSettingsScreen({ id: 'runtime', title: t('boot.runtimeSettingsTitle'), icon: 'SlidersHorizontal', Component: (props) => <RuntimeSettingsScreen {...props} i18n={i18n} /> }));
   cleanups.push(client.addSettingsScreen({ id: 'language', title: t('boot.settingsTitle'), icon: 'Languages', Component: lazy('language') }));
   cleanups.push(i18n.localized(() => [client.addCommandCenterItem({
-    id: 'open-server-browser', title: t('boot.openBrowser'), icon: 'MonitorSmartphone', context: 'global',
+    id: 'open-live-browser', title: t('boot.openBrowser'), icon: 'MonitorSmartphone', context: 'global',
     keywords: t('boot.browserKeywords').split('|'),
     onSelect(context) { openBrowser(context); },
   }), client.addCommandCenterItem({
@@ -71,11 +71,11 @@ export default function contribute(client: PluginClientContext) {
         automation.clearDismissal(workspaceId);
         openWorkspaceBrowserPanel(extendedClient, workspaceId, { location: 'workspace', fallbackOpenPanel: context.openPanel });
       } else {
-        context.openPanel('server-browser');
+        context.openPanel('live-browser');
       }
     },
   }), client.addSlashCommand({
-    name: 'server-browser', description: t('boot.slashDescription'), argumentHint: t('boot.slashHint'), context: 'workspace',
+    name: 'live-browser', description: t('boot.slashDescription'), argumentHint: t('boot.slashHint'), context: 'workspace',
     onSubmit(context) {
       const { workspaceId, args, openPanel } = context as { workspaceId?: string; args?: string; openPanel: (id: string) => void };
       const targetUrl = normalizeSlashBrowserUrl(args);
@@ -87,7 +87,7 @@ export default function contribute(client: PluginClientContext) {
           fallbackOpenPanel: openPanel,
         });
       } else {
-        openPanel('server-browser');
+        openPanel('live-browser');
       }
     },
   })]));

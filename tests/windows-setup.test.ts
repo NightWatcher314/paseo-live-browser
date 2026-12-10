@@ -12,7 +12,7 @@ import { headlessShellExecutable } from '../server/runtime';
 // PLAYWRIGHT_BROWSERS_PATH and the runtime are temporary folders, and the runtime's packages are stand-ins. On real
 // Windows the home folder does not follow HOME and the stand-in cmd.exe cannot run; runtime.test.ts has a test for there.
 const skip = process.platform === 'win32';
-const LOOKUP_VARIABLES = ['HOME', 'LOCALAPPDATA', 'PLAYWRIGHT_BROWSERS_PATH', 'PASEO_SERVER_BROWSER_EXECUTABLE'] as const;
+const LOOKUP_VARIABLES = ['HOME', 'LOCALAPPDATA', 'PLAYWRIGHT_BROWSERS_PATH', 'PASEO_LIVE_BROWSER_EXECUTABLE'] as const;
 type Lookup = { LOCALAPPDATA?: string; PLAYWRIGHT_BROWSERS_PATH?: string };
 
 async function host(t: TestContext) {
@@ -38,7 +38,7 @@ async function host(t: TestContext) {
   };
   /** The Chromium that `setup-runtime.mjs --check` and the plugin find on that platform with these variables: the same one. */
   const lookup = async (platform: NodeJS.Platform, variables: Lookup) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PASEO_SERVER_BROWSER_RUNTIME: runtime, ...variables };
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PASEO_LIVE_BROWSER_RUNTIME: runtime, ...variables };
     for (const name of LOOKUP_VARIABLES) if (name !== 'HOME' && !(name in variables)) delete env[name];
     const check = spawnSync(process.execPath, [...(platform === 'win32' ? ['--require', win32] : []), 'scripts/setup-runtime.mjs', '--check'], { encoding: 'utf8', env });
     assert.equal(check.status, 0, check.stderr + check.stdout);
@@ -96,7 +96,7 @@ test('on Windows setup-runtime installs the shipped lockfile through cmd.exe and
   await writeFile(path.join(bin, 'cmd.exe'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${folder('cmd-arguments')}'\npwd > '${folder('cmd-directory')}'\nexit 17\n`, { mode: 0o700 });
   await writeFile(path.join(bin, 'npm'), `#!/bin/sh\necho started > '${folder('npm-started')}'\n`, { mode: 0o700 });
   const result = spawnSync(process.execPath, ['--require', win32, 'scripts/setup-runtime.mjs'], {
-    env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, PASEO_SERVER_BROWSER_RUNTIME: runtime },
+    env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, PASEO_LIVE_BROWSER_RUNTIME: runtime },
     encoding: 'utf8',
   });
   assert.deepEqual((await readFile(folder('cmd-arguments'), 'utf8')).trimEnd().split('\n'), ['/d', '/c', 'npm.cmd ci --ignore-scripts --no-audit --no-fund'], result.stderr);

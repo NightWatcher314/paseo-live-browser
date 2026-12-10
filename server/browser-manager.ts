@@ -146,9 +146,9 @@ export class BrowserManager{
  constructor(options:BrowserManagerOptions={}){
   this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
-  this.dataRoot=options.dataRoot??(process.env.PASEO_SERVER_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
+  this.dataRoot=options.dataRoot??(process.env.PASEO_LIVE_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
   this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');this.profilesDir=path.join(this.dataRoot,'.profiles');
-  this.executableOverride=options.executablePath??process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
+  this.executableOverride=options.executablePath??process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
   this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
   this.profileMode=options.profileMode??'shared';
   this.homeUrl=options.homeUrl??'';
@@ -773,12 +773,12 @@ export class BrowserManager{
   return {cookies,origins};
  }
  private profileEncryptionDisabled():boolean{
-  const flag=process.env.PASEO_SERVER_BROWSER_PROFILE_ENCRYPT?.trim().toLowerCase();
+  const flag=process.env.PASEO_LIVE_BROWSER_PROFILE_ENCRYPT?.trim().toLowerCase();
   return flag==='0'||flag==='false'||flag==='off';
  }
  private async profileEncryptionKey():Promise<Buffer|null>{
   if(this.profileEncryptionDisabled())return null;
-  const envKey=process.env.PASEO_SERVER_BROWSER_PROFILE_KEY?.trim();
+  const envKey=process.env.PASEO_LIVE_BROWSER_PROFILE_KEY?.trim();
   if(envKey)return createHash('sha256').update(envKey,'utf8').digest();
   await ensurePrivateDirectory(this.profilesDir,t('runtime.profileDirectory'));
   const keyFile=path.join(this.profilesDir,'.key');

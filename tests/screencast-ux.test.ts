@@ -11,7 +11,7 @@ import { frameStreamSubscription } from '../shared/screencast';
 import { TestBrowserManager } from './manual-action';
 import type { BrowserFrameResult } from '../shared/browser';
 
-test('server browser.frame_stream subscription stays open until signal aborts (regression guard)', async () => {
+test('Live Browser.frame_stream subscription stays open until signal aborts (regression guard)', async () => {
   let streamHandler: ((input: any, ctx: { paseo: any; push: (ev: any) => Promise<void>; signal: AbortSignal }) => Promise<void>) | undefined;
   let streamStarted = false;
   let streamAborted = false;

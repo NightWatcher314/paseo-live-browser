@@ -1,4 +1,4 @@
-// Synthetic server-browser state for the preview: four existing browsers in three projects, no network, no daemon.
+// Synthetic live-browser state for the preview: four existing browsers in three projects, no network, no daemon.
 import pr from "./fixtures/pr.jpg";
 import docs from "./fixtures/docs.jpg";
 import login from "./fixtures/login.jpg";
@@ -12,7 +12,7 @@ const pages = {
   pr: { title: "fix: 断线重连后保留草稿 · Pull Request #128 · acme/web-app", url: "https://git.example.com/acme/web-app/pull/128" },
   docs: { title: "快速上手 · Acme Docs", url: "https://docs.example.com/guide/getting-started" },
   login: { title: "统一身份认证 · 登录", url: "https://sso.example.com/login?next=%2Fadmin" },
-  demo: { title: "服务器浏览器 · 互动体验", url: "about:blank" },
+  demo: { title: "Live Browser · 互动体验", url: "about:blank" },
 };
 const workspaces = [
   { id: "ws-review", title: "feat/checkout-redesign", cwd: "/home/user/projects/web-app", projectId: "p-web", projectTitle: "acme/web-app" },
@@ -93,7 +93,7 @@ function active(session) { return session.tabs.find(item => item.active); }
 function bump(workspaceId) { frameVersion.set(workspaceId, (frameVersion.get(workspaceId) ?? 0) + 1); }
 function endInput(workspaceId) { scopeVersion.set(workspaceId, (scopeVersion.get(workspaceId) ?? 0) + 1); bump(workspaceId); }
 function pageFor(url) { return /\/pull\//.test(url) ? "pr" : /sso|login/.test(url) ? "login" : url === "about:blank" ? "demo" : "docs"; }
-function requireRunning(workspaceId) { const session = sessions.get(workspaceId); if (!session || session.status !== "running") throw new Error("请先启动服务器浏览器。"); return session; }
+function requireRunning(workspaceId) { const session = sessions.get(workspaceId); if (!session || session.status !== "running") throw new Error("请先启动 Live Browser。"); return session; }
 
 function act(workspaceId, action, target) {
   const session = requireRunning(workspaceId);

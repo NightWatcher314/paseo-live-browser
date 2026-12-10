@@ -23,7 +23,7 @@ const initialize = { protocolVersion: '2025-03-26', capabilities: {}, clientInfo
 const debugging = '--remote-debugging-address=127.0.0.1';
 const notepad = '"C:\\Windows\\System32\\notepad.exe" notes.txt';
 const commandLine = (...extra: string[]) => ['"C:\\Program Files\\chrome-headless-shell.exe"', '--headless', ...extra, 'about:blank'].join(' ');
-const NOT_RUNNING = /服务器浏览器尚未启动或正在恢复/;
+const NOT_RUNNING = /Live Browser 尚未启动或正在恢复/;
 
 // The default folder has a space in its path, as under C:\Users\First Last: Node then quotes the whole --user-data-dir argument.
 async function fixture(t: TestContext, folder = 'paseo bridge windows ') {

@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { Platform, Text, View } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ServerBrowserSurface, ServerBrowserWorkspacePanel } from "../client/browser";
+import { LiveBrowserSurface, LiveBrowserWorkspacePanel } from "../client/browser";
 import { Icon, ToastHost } from "./adapter.jsx";
 import { paseoDark, paseoLight } from "./themes.js";
 
@@ -32,7 +32,7 @@ function HostTitle() {
   if (params.get("host") === "0") return null;
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 10, height: compact ? 44 : 36, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: theme.colors.border, backgroundColor: theme.colors.surface0 }}>
     {compact ? <Icon name="ChevronLeft" size={18} color={theme.colors.foregroundMuted} /> : <Icon name="MonitorSmartphone" size={16} color={theme.colors.foregroundMuted} />}
-    <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 14 }}>服务器浏览器</Text>
+    <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 14 }}>Live Browser</Text>
     {compact ? null : <Icon name="X" size={16} color={theme.colors.foregroundMuted} />}
   </View>;
 }
@@ -40,7 +40,7 @@ function HostTitle() {
 createRoot(document.getElementById("root")).render(<QueryClientProvider client={queryClient}>
   <HostTitle />
   <View testID="preview-surface" style={{ flex: 1, minHeight: 0 }}>
-    {panel ? <ServerBrowserWorkspacePanel {...props} context="workspace" workspaceId={panel} /> : <ServerBrowserSurface {...props} />}
+    {panel ? <LiveBrowserWorkspacePanel {...props} context="workspace" workspaceId={panel} /> : <LiveBrowserSurface {...props} />}
   </View>
   <ToastHost />
 </QueryClientProvider>);

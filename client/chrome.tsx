@@ -40,18 +40,18 @@ export function AddressField({ theme, value, onChangeText, onSubmit, editable, b
   const secure = /^https:\/\//i.test(value);
   return <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, height: compact ? control.md : 30, paddingLeft: 10, paddingRight: focused && editable && shown ? space.xxs : 10, borderRadius: radius.md, backgroundColor: colors.surface2 }}>
     {busy ? <ActivityIndicator size="small" color={colors.foregroundMuted} /> : <Icon name={secure ? 'Lock' : 'Globe'} size={14} color={colors.foregroundMuted} />}
-    <TextInput testID="server-browser-address" accessibilityLabel={t("browserChrome.pageUrl")} value={shown} onChangeText={onChangeText} editable={editable} selectTextOnFocus
+    <TextInput testID="live-browser-address" accessibilityLabel={t("browserChrome.pageUrl")} value={shown} onChangeText={onChangeText} editable={editable} selectTextOnFocus
       onFocus={() => { setFocused(true); onFocusChange(true); }} onBlur={() => { setFocused(false); onFocusChange(false); }} onSubmitEditing={onSubmit}
       placeholder={editable ? t("browserChrome.enterAUrl") : t("browserChrome.pageUrl")} placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go"
       style={{ flex: 1, minWidth: 0, color: editable ? colors.foreground : colors.foregroundMuted, fontSize: compact ? fontSize.body : fontSize.small, paddingVertical: 0, ...noFocusRing }} />
-    {focused && editable && shown ? <IconButton theme={theme} icon="ArrowRight" label={t("browserChrome.goToUrl")} size="sm" testID="server-browser-go" onPress={onSubmit} /> : null}
+    {focused && editable && shown ? <IconButton theme={theme} icon="ArrowRight" label={t("browserChrome.goToUrl")} size="sm" testID="live-browser-go" onPress={onSubmit} /> : null}
   </View>;
 }
 
 /** Page-tab switcher in the style of mobile browsers: a rounded square with the open-tab count. */
 export function TabCountButton({ theme, count, onPress, size = 'sm' }: { theme: Theme; count: number; onPress: () => void; size?: 'sm' | 'md' }) {
   const { colors } = theme, edge = size === 'sm' ? control.sm : control.md;
-  return <Pressable testID="server-browser-tabs" accessibilityRole="button" accessibilityLabel={t("browserChrome.tabs", { count: count })} onPress={onPress} hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+  return <Pressable testID="live-browser-tabs" accessibilityRole="button" accessibilityLabel={t("browserChrome.tabs", { count: count })} onPress={onPress} hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
     style={state => ({ width: edge, height: edge, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: (state as Interaction).hovered || state.pressed ? colors.surface1 : 'transparent' })}>
     <View style={{ minWidth: 17, height: 17, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', borderRadius: 5, borderWidth: 1.5, borderColor: colors.foregroundMuted }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: 10, lineHeight: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{count > 99 ? t("browserChrome.label99") : count}</Text>
@@ -67,8 +67,8 @@ export function TabCountButton({ theme, count, onPress, size = 'sm' }: { theme: 
  */
 export function ModeSwitch({ theme, mode, onChange, disabled, compact }: { theme: Theme; mode: ControlMode; onChange: (mode: ControlMode) => void; disabled: boolean; compact: boolean }) {
   const { colors } = theme;
-  const options = [{ value: 'agent', testID: 'server-browser-agent-mode', ...controlLooks.agent }, { value: 'manual', testID: 'server-browser-manual', ...controlLooks.manual }] as const;
-  return <View testID="server-browser-mode" accessibilityRole="tablist" accessibilityLabel={t("browserChrome.controlMode")} aria-disabled={disabled} pointerEvents={disabled ? 'none' : 'auto'}
+  const options = [{ value: 'agent', testID: 'live-browser-agent-mode', ...controlLooks.agent }, { value: 'manual', testID: 'live-browser-manual', ...controlLooks.manual }] as const;
+  return <View testID="live-browser-mode" accessibilityRole="tablist" accessibilityLabel={t("browserChrome.controlMode")} aria-disabled={disabled} pointerEvents={disabled ? 'none' : 'auto'}
     style={{ flexDirection: 'row', padding: space.xxs, gap: space.xxs, borderRadius: radius.md, backgroundColor: colors.surface2, opacity: disabled ? 0.5 : 1 }}>
     {options.map((option) => {
       const selected = option.value === mode;
@@ -124,18 +124,18 @@ export function InputDock({ theme, text, onChangeText, onSend, onKey, onScroll, 
     {icon ? <Icon name={icon} size={13} color={colors.foregroundMuted} /> : null}
     <Text style={{ color: colors.foreground, fontSize: fontSize.small }}>{label}</Text>
   </Pressable>;
-  return <View testID="server-browser-input-dock" style={{ gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm, borderTopWidth: hairline, borderTopColor: colors.border, backgroundColor: colors.surface0 }}>
+  return <View testID="live-browser-input-dock" style={{ gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm, borderTopWidth: hairline, borderTopColor: colors.border, backgroundColor: colors.surface0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-      <TextInput autoFocus testID="server-browser-input" accessibilityLabel={t("browserChrome.textToEnterOnThePage")} value={text} onChangeText={onChangeText} editable={enabled} onSubmitEditing={onSend}
+      <TextInput autoFocus testID="live-browser-input" accessibilityLabel={t("browserChrome.textToEnterOnThePage")} value={text} onChangeText={onChangeText} editable={enabled} onSubmitEditing={onSend}
         placeholder={t("browserChrome.textToEnterOnThePage2")} placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} returnKeyType="send"
         style={{ flex: 1, minWidth: 0, height: control.md, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.surface2, color: colors.foreground, fontSize: fontSize.body, ...noFocusRing }} />
-      <Button theme={theme} label={t("browserChrome.enterText")} variant="primary" size="sm" disabled={!enabled || !text} testID="server-browser-send" onPress={onSend} />
-      <IconButton theme={theme} icon="X" label={t("browserChrome.collapseInput")} size="sm" testID="server-browser-input-close" onPress={onClose} />
+      <Button theme={theme} label={t("browserChrome.enterText")} variant="primary" size="sm" disabled={!enabled || !text} testID="live-browser-send" onPress={onSend} />
+      <IconButton theme={theme} icon="X" label={t("browserChrome.collapseInput")} size="sm" testID="live-browser-input-close" onPress={onClose} />
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ flexDirection: 'row', gap: space.xs + 2 }}>
-      {keys.map(item => key(`server-browser-key-${item.key}`, item.label, () => onKey(item.key)))}
-      {key('server-browser-scroll-up', t("browserChrome.scrollUp"), () => onScroll(-1), 'ArrowUp')}
-      {key('server-browser-scroll-down', t("browserChrome.scrollDown"), () => onScroll(1), 'ArrowDown')}
+      {keys.map(item => key(`live-browser-key-${item.key}`, item.label, () => onKey(item.key)))}
+      {key('live-browser-scroll-up', t("browserChrome.scrollUp"), () => onScroll(-1), 'ArrowUp')}
+      {key('live-browser-scroll-down', t("browserChrome.scrollDown"), () => onScroll(1), 'ArrowDown')}
     </ScrollView>
   </View>;
 }

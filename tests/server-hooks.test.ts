@@ -11,7 +11,7 @@ import type { AgentPortService } from '../server/agent-ports';
 type Handler=(input:unknown,context:{paseo:unknown;signal?:AbortSignal})=>unknown;
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const workspace=(id:string)=>({id,projectRootPath:'/work/'+id,workspaceDirectory:'/work/'+id,projectDisplayName:'Project',name:id}) as PaseoWorkspace;
-const session=(workspaceId:string):BrowserSession=>({workspaceId,status:'idle',title:'服务器浏览器',url:'',mode:'manual',width:1120,height:720,tabs:[],agentId:null,error:null,agentBusy:false,activity:[]});
+const session=(workspaceId:string):BrowserSession=>({workspaceId,status:'idle',title:'Live Browser',url:'',mode:'manual',width:1120,height:720,tabs:[],agentId:null,error:null,agentBusy:false,activity:[]});
 
 function host(){
   const rpc=new Map<string,Handler>(),events=new Map<string,Handler>(),before=new Map<string,Handler>();
@@ -33,7 +33,7 @@ function host(){
     input:async(id:string,request:unknown)=>{inputs.push([id,request]);return {status:'applied',applied:1,continuation:'scope',session:session(id)};},
     listOrphans:async(ids:string[])=>{orphanCalls.push(['list',ids]);return [{workspaceId:'orphan',status:'running',pid:123,desiredRunning:true}];},
     stopOrphan:async(id:string,ids:string[])=>{orphanCalls.push(['stop',id,ids]);if(ids.includes(id))throw new Error('该工作区仍然可用');},
-    state:async(id:string)=>session(id),dataRoot:'/nonexistent/server-browser-hooks-test',close:async()=>{},
+    state:async(id:string)=>session(id),dataRoot:'/nonexistent/live-browser-hooks-test',close:async()=>{},
   } as unknown as BrowserManager;
   return {server,rpc,events,before,manager,restored,frames,directories,retired,orphanCalls,unretired,inputs};
 }

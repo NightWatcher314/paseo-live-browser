@@ -9,10 +9,10 @@ import { MCP_ENVIRONMENT } from './runtime';
 export function bridgeScript(runtimeRoot:string):string{
  // Replacer functions: a "$" in a path must not be read as a replacement pattern.
  return bridgeSource
-  .replace('__SERVER_BROWSER_RUNTIME_ROOT__',()=>JSON.stringify(runtimeRoot))
-  .replace('__SERVER_BROWSER_BUDGETS__',()=>JSON.stringify(bridgeBudgets(BUDGETS)))
-  .replace('__SERVER_BROWSER_MCP_ENVIRONMENT__',()=>JSON.stringify(MCP_ENVIRONMENT))
-  .replace('__SERVER_BROWSER_TEXT__',()=>JSON.stringify(bridgeMessages()));
+  .replace('__LIVE_BROWSER_RUNTIME_ROOT__',()=>JSON.stringify(runtimeRoot))
+  .replace('__LIVE_BROWSER_BUDGETS__',()=>JSON.stringify(bridgeBudgets(BUDGETS)))
+  .replace('__LIVE_BROWSER_MCP_ENVIRONMENT__',()=>JSON.stringify(MCP_ENVIRONMENT))
+  .replace('__LIVE_BROWSER_TEXT__',()=>JSON.stringify(bridgeMessages()));
 }
 
 /** Resolved when the bridge starts and on every language change in its session metadata. */
@@ -64,10 +64,10 @@ import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 
-const runtimeRoot=__SERVER_BROWSER_RUNTIME_ROOT__;
-const budgets=__SERVER_BROWSER_BUDGETS__;
-const mcpEnvironment=__SERVER_BROWSER_MCP_ENVIRONMENT__;
-let messages=__SERVER_BROWSER_TEXT__;
+const runtimeRoot=__LIVE_BROWSER_RUNTIME_ROOT__;
+const budgets=__LIVE_BROWSER_BUDGETS__;
+const mcpEnvironment=__LIVE_BROWSER_MCP_ENVIRONMENT__;
+let messages=__LIVE_BROWSER_TEXT__;
 function text(id,params={}){return (messages[id]||id).replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g,(whole,key)=>Object.hasOwn(params,key)?String(params[key]??''):whole);}
 const metadataPath=process.argv[2];
 if(!metadataPath) throw new Error(text('metadataRequired'));
@@ -207,7 +207,7 @@ async function launch(value){
 }
 function callChild(method,params,timeoutMs){
  if(!child)return Promise.reject(new Error(text('mcpUnavailable')));
- const id='server-browser-internal-'+(++sequence);
+ const id='live-browser-internal-'+(++sequence);
  return new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{pending.delete(id);reject(new Error(text('toolTimeout')));child?.kill('SIGTERM');},timeoutMs);
   pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
@@ -252,7 +252,7 @@ const fileTools=new Set(['browser_file_upload','browser_drop']);
 const responseParts=new Set(['response-headers','response-body']);
 // Arbitrary Node.js in the Playwright MCP process is not a browsing tool: it would outlive manual takeover and act as the daemon user.
 const unsafeTools=new Set(['browser_run_code_unsafe','browser_run_code']);
-const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Server Browser panel. Prefer it for shared-browser tasks; other browser servers have separate sessions. By default, workspaces on this host share the "default" browser profile (cookies, localStorage, and IndexedDB auto-sync across workspaces with encryption at rest). Use browser_profile to list, switch, fork (read-only snapshot that never writes back), clear, or delete named profiles (or "isolated") when you need a separate account or safe disposable session. Use browser_downloads to list files downloaded by the browser or copy them into the workspace. On complex admin pages, pass interactiveOnly: true or filter: "<keyword>" to browser_snapshot to get compact, targeted refs. Manual takeover blocks writes and reading the page structure (browser_snapshot, browser_find, browser_wait_for), network and console: look with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are not available; browser_network_request takes part response-headers or response-body. Use browser_batch to execute multi-step form/navigation sequences in one call (manual takeover still halts between every step). Use browser_read_page for article text and browser_diagnostics for page/network/login problems. Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel. Prefer it for shared-browser tasks; other browser servers have separate sessions. By default, workspaces on this host share the "default" browser profile (cookies, localStorage, and IndexedDB auto-sync across workspaces with encryption at rest). Use browser_profile to list, switch, fork (read-only snapshot that never writes back), clear, or delete named profiles (or "isolated") when you need a separate account or safe disposable session. Use browser_downloads to list files downloaded by the browser or copy them into the workspace. On complex admin pages, pass interactiveOnly: true or filter: "<keyword>" to browser_snapshot to get compact, targeted refs. Manual takeover blocks writes and reading the page structure (browser_snapshot, browser_find, browser_wait_for), network and console: look with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are not available; browser_network_request takes part response-headers or response-body. Use browser_batch to execute multi-step form/navigation sequences in one call (manual takeover still halts between every step). Use browser_read_page for article text and browser_diagnostics for page/network/login problems. Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
 const batchAllowedTools=new Set(['browser_navigate','browser_navigate_back','browser_click','browser_type','browser_fill_form','browser_press_key','browser_select_option','browser_hover','browser_wait_for','browser_evaluate','browser_snapshot','browser_take_screenshot']);
 const extraTools=[
  {name:'browser_read_page',description:'Read the current or explicit shared tab as clean article Markdown or visible text, optionally filtered by literal text. No navigation or modification. Reports truncation and extraction method.',inputSchema:{type:'object',properties:{tabId:{type:'string'},mode:{type:'string',enum:['article','visible'],default:'article'},selector:{type:'string',maxLength:500},query:{type:'string',maxLength:200},maxChars:{type:'integer',minimum:500,maximum:60000,default:16000}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
@@ -419,10 +419,10 @@ async function handle(message){
   // Playwright MCP resolves and confines file names against its working directory, the workspace; not the client's roots.
   initializeParams=withoutRoots(message.params);
   if(lazyMode){
-   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'server-browser',version:'0.13.5'},instructions:serverInstructions}});
+   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'0.13.5'},instructions:serverInstructions}});
    return;
   }
-  await launch(await awaitMetadata(Number(process.env.PASEO_SERVER_BROWSER_BRIDGE_WAIT_MS)||20000));
+  await launch(await awaitMetadata(Number(process.env.PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS)||20000));
   const result=await callChild(message.method,initializeParams,budgets.mcpCallMs);
   send({jsonrpc:'2.0',id:message.id,result:{...result,instructions:serverInstructions+'\n'+(result.instructions||'')}});return;
  }

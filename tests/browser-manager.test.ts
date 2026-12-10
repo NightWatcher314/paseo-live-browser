@@ -36,7 +36,7 @@ async function mcp(bridge:string, metadata:string){
     const next=++id;const timer=setTimeout(()=>{pending.delete(next);reject(new Error('MCP timeout: '+stderr));},45000);
     pending.set(next,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:next,method,params})+'\n');
   });
-  await request('initialize',{protocolVersion:'2025-03-26',capabilities:{roots:{listChanged:false}},clientInfo:{name:'server-browser-test',version:'1'}});
+  await request('initialize',{protocolVersion:'2025-03-26',capabilities:{roots:{listChanged:false}},clientInfo:{name:'live-browser-test',version:'1'}});
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
   const call=(name:string,args:unknown={})=>request('tools/call',{name,arguments:args});
   const tools=async()=>((await request('tools/list')).tools as {name:string}[]).map(tool=>tool.name);
@@ -182,7 +182,7 @@ test('MCP form login retains HttpOnly authentication after browser restart and i
     assert.match((await manager.state('separate-workspace')).url,/\/login$/);
     assert.equal(protectedReads,3,'v0.2 restores the saved page once, then the explicit navigation reads it again');assert.equal(unauthenticatedReads,2);
     await mkdir('artifacts',{recursive:true});
-    await writeFile('artifacts/login-verification.json',JSON.stringify({passed:true,verifiedAt:new Date().toISOString(),kind:'Controlled local HTTP login fixture; synthetic credentials only',browserTools:'Actual server_browser MCP bridge with no Desktop host or viewer client',checks:{formLogin:true,authenticatedPageRead:true,httpOnlyCookie:true,browserRestartRetainsLogin:true,secondWorkspaceRequiresOwnLogin:true},successfulLogins:logins,authenticatedPageReads:protectedReads,realExternalAccountsTested:false},null,2)+'\n');
+    await writeFile('artifacts/login-verification.json',JSON.stringify({passed:true,verifiedAt:new Date().toISOString(),kind:'Controlled local HTTP login fixture; synthetic credentials only',browserTools:'Actual live_browser MCP bridge with no Desktop host or viewer client',checks:{formLogin:true,authenticatedPageRead:true,httpOnlyCookie:true,browserRestartRetainsLogin:true,secondWorkspaceRequiresOwnLogin:true},successfulLogins:logins,authenticatedPageReads:protectedReads,realExternalAccountsTested:false},null,2)+'\n');
   }finally{
     await client?.close();await manager.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(dataRoot,{recursive:true,force:true});
   }

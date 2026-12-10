@@ -102,7 +102,7 @@ function BrowserSkeleton({ theme, compact, children }: { theme: Theme; compact: 
 function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) {
   const getOptions = useRpc(optionsRpc);
   useEffect(() => retainFrameHost(props.host.id), [props.host.id]);
-  const options = useQuery({ queryKey: ['server-browser', props.host.id, 'options', translator().language, translator().hash], queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false });
+  const options = useQuery({ queryKey: ['live-browser', props.host.id, 'options', translator().language, translator().hash], queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false });
   // A host keeps recent tabs mounted with display:none; their zero-size layout pauses polling.
   const [visible, setVisible] = useState(true);
   const [shortWindow, setShortWindow] = useState(false);
@@ -146,7 +146,7 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; o
   else if (failure) content = <BrowserSkeleton theme={theme} compact={compact}><Banner theme={theme} tone="danger" message={errorMessage(failure)} action={{ label: t("browserUi.retry"), onPress: refresh }} /></BrowserSkeleton>;
   else if (!loading && !workspaces.length) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.noWorkspacesYet")} message={t("browserUi.openAProjectInPaseoToStart")} />;
   else content = <BrowserSkeleton theme={theme} compact={compact} />;
-  return <View testID="server-browser-shell" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setVisible(width > 0 && height > 0); setShortWindow(height > 0 && height < 500); layout.onLayout(event); }} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: theme.colors.surface0 }}>
+  return <View testID="live-browser-shell" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setVisible(width > 0 && height > 0); setShortWindow(height > 0 && height < 500); layout.onLayout(event); }} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: theme.colors.surface0 }}>
     {content}
     {!workspaceId ? <View style={{ position: 'absolute', right: space.md, top: space.md }}><Button theme={theme} label={t("browserUi.orphanedBrowsers")} icon="MonitorOff" onPress={() => setOrphanOpen(true)} /></View> : null}
     {orphanOpen ? <StandaloneOrphans theme={theme} hostId={props.host.id} onClose={() => setOrphanOpen(false)} /> : null}
@@ -159,14 +159,14 @@ function StandaloneOrphans({ theme, hostId, onClose }: { theme: Theme; hostId: s
   const [stopping, setStopping] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const query = useQuery({ queryKey: ['server-browser', hostId, 'orphans', translator().language, translator().hash], queryFn: () => list({}), staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false });
+  const query = useQuery({ queryKey: ['live-browser', hostId, 'orphans', translator().language, translator().hash], queryFn: () => list({}), staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false });
   return <OrphansSheet theme={theme} open onClose={onClose} items={query.data?.items ?? []} loading={query.isFetching} error={error || (query.error ? errorMessage(query.error) : null)} stopping={stopping} deleting={deleting} onRefresh={() => { setError(null); void query.refetch(); }}
     onStop={(id) => { setStopping(id); setError(null); void stop({ workspaceId: id }).then(() => { frameCache.delete(hostId, id); void query.refetch(); }).catch((failure) => setError(errorMessage(failure))).finally(() => setStopping(null)); }}
     onDelete={(id) => { setDeleting(id); setError(null); void remove({ workspaceId: id }).then(() => { frameCache.delete(hostId, id); void query.refetch(); }).catch((failure) => setError(errorMessage(failure))).finally(() => setDeleting(null)); }} />;
 }
 
-export function ServerBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={props.host.id} {...props} />; }
-export function ServerBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
+export function LiveBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={props.host.id} {...props} />; }
+export function LiveBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
 
 function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, subscribeFrameStream, profiles, compactChrome, singleWorkspace }: ScreenProps) {
   const readState = useRpc(stateRpc);
@@ -223,11 +223,11 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const [composing, setComposing] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [takeover, setTakeover] = useState<{ then: TakeoverAction; target: BrowserTarget | null; editable: boolean } | null>(null);
-  const orphans = useQuery({ queryKey: ['server-browser', host.id, 'orphans', translator().language, translator().hash], queryFn: () => listOrphans({}), enabled: sheet === 'orphans' && appActive, staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false });
-  const services = useQuery({ queryKey: ['server-browser', host.id, 'services', workspaceId, translator().language, translator().hash], queryFn: () => listServices({ workspaceId }), enabled: (sheet === 'services' || sheet === 'tabs') && appActive, staleTime: 5000, gcTime: 30_000, retry: false, refetchOnWindowFocus: false });
+  const orphans = useQuery({ queryKey: ['live-browser', host.id, 'orphans', translator().language, translator().hash], queryFn: () => listOrphans({}), enabled: sheet === 'orphans' && appActive, staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false });
+  const services = useQuery({ queryKey: ['live-browser', host.id, 'services', workspaceId, translator().language, translator().hash], queryFn: () => listServices({ workspaceId }), enabled: (sheet === 'services' || sheet === 'tabs') && appActive, staleTime: 5000, gcTime: 30_000, retry: false, refetchOnWindowFocus: false });
   // Ports Agents opened: polled only while a sheet that shows them is open and the app is in front; an unchanged list
   // costs a revision check. A host that cannot list ports (not Linux) is asked once per opening.
-  const portsKey = useMemo(() => ['server-browser', host.id, 'ports', workspaceId], [host.id, workspaceId]);
+  const portsKey = useMemo(() => ['live-browser', host.id, 'ports', workspaceId], [host.id, workspaceId]);
   const ports = useQuery({ queryKey: portsKey, queryFn: async () => { const previous = queryClient.getQueryData<PortsData>(portsKey); return mergePorts(previous, await listPorts(portsRequest(workspaceId, previous))); },
     enabled: (sheet === 'services' || sheet === 'tabs') && appActive, refetchInterval: (query) => query.state.data?.supported === false ? false : PORTS_POLL_MS, refetchIntervalInBackground: false,
     staleTime: 2000, gcTime: 30_000, retry: false, refetchOnWindowFocus: false });
@@ -922,7 +922,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   }
   if (hasBrowser) menu.push({ key: 'view', label: t("browserUi.view"), icon: 'SlidersHorizontal', tone: 'cyan', hint: viewHint, onPress: () => setSheet('view') });
   if (pageUrl) {
-    menu.push({ key: 'device', label: t("browserUi.openInThisDeviceSBrowser"), icon: 'ArrowUpRight', tone: 'blue', hint: t("browserUi.theSameUrlWithoutTheServerBrowser"), onPress: () => { void openOnDevice(pageUrl); } });
+    menu.push({ key: 'device', label: t("browserUi.openInThisDeviceSBrowser"), icon: 'ArrowUpRight', tone: 'blue', hint: t("browserUi.theSameUrlWithoutTheLiveBrowser"), onPress: () => { void openOnDevice(pageUrl); } });
     if (navigation?.openBrowser) menu.push({ key: 'paseo', label: t("browserUi.openInPaseoSLocalBrowser"), icon: 'AppWindow', tone: 'blue', onPress: () => { try { navigation.openBrowser!({ url: pageUrl, workspaceId, serverId: host.id }); } catch (failure) { setError(errorMessage(failure)); } } });
   }
   if (session?.agentId && session.agentAvailability !== 'unavailable') { if (compactChrome && navigation) menu.push({ key: 'agent', label: t("browserUi.openLinkedAgent"), icon: 'Bot', tone: controlLooks.agent.hue, hint: t("browserUi.formatted2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) }), disabled: openingAgent, onPress: () => { void openConnectedAgent(); } }); }
@@ -947,12 +947,12 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const size = compactChrome ? 'md' : 'sm';
   // From Agent mode these stay usable: they open the takeover sheet first.
   const navigable = !!running && !busy && (session?.mode === 'agent' || !session?.agentBusy);
-  const back = <IconButton theme={theme} icon="ArrowLeft" label={t("browserUi.back")} size={size} disabled={!navigable} testID="server-browser-back" onPress={() => navigateOrTakeOver({ kind: 'back' }, t("browserUi.goingBack"))} />;
-  const reload = <IconButton theme={theme} icon="RotateCw" label={t("browserUi.reloadPage")} size={size} disabled={!navigable} testID="server-browser-reload" onPress={() => navigateOrTakeOver({ kind: 'reload' }, t("browserUi.reloading"))} />;
+  const back = <IconButton theme={theme} icon="ArrowLeft" label={t("browserUi.back")} size={size} disabled={!navigable} testID="live-browser-back" onPress={() => navigateOrTakeOver({ kind: 'back' }, t("browserUi.goingBack"))} />;
+  const reload = <IconButton theme={theme} icon="RotateCw" label={t("browserUi.reloadPage")} size={size} disabled={!navigable} testID="live-browser-reload" onPress={() => navigateOrTakeOver({ kind: 'reload' }, t("browserUi.reloading"))} />;
   const addressField = <AddressField theme={theme} value={address} onChangeText={(value) => { addressDraft.current = editDraft(addressDraft.current, value, displayedRef.current); setAddress(value); }} onSubmit={navigate} editable={navigable} busy={!!busy} compact={compactChrome} onFocusChange={(focused) => { addressFocused.current = focused; if (!focused && !addressDraft.current.dirty && sessionRef.current) setAddress(sessionRef.current.url); }} />;
   const tabsButton = hasBrowser ? <TabCountButton theme={theme} size={size} count={session.tabs.length} onPress={() => setSheet('tabs')} /> : null;
-  const keyboardButton = hasBrowser && session.mode === 'manual' ? <IconButton theme={theme} icon="Keyboard" label={t("browserUi.pageKeyboardInput")} size={size} active={inputOpen} disabled={!canControl} testID="server-browser-keyboard" onPress={() => setInputOpen((open) => !open)} /> : null;
-  const moreButton = <IconButton theme={theme} icon="Ellipsis" label={t("browserUi.moreActions")} size={size} testID="server-browser-menu" onPress={() => setSheet('menu')} />;
+  const keyboardButton = hasBrowser && session.mode === 'manual' ? <IconButton theme={theme} icon="Keyboard" label={t("browserUi.pageKeyboardInput")} size={size} active={inputOpen} disabled={!canControl} testID="live-browser-keyboard" onPress={() => setInputOpen((open) => !open)} /> : null;
+  const moreButton = <IconButton theme={theme} icon="Ellipsis" label={t("browserUi.moreActions")} size={size} testID="live-browser-menu" onPress={() => setSheet('menu')} />;
 
   const permission = linked?.needsPermission ? `permission:${linked.id}` : null;
   const login = session?.health?.state === 'login_required' && agentControlled ? `login:${session.url}` : null;
@@ -970,42 +970,42 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   let stageState: ReactNode = null;
   if (!shown && !ghost) {
     if (recovering) stageState = <StageMessage theme={theme} busy tone="warning" icon="RefreshCw" title={t("browserUi.recoveringTheBrowser")} />;
-    else if (frameError && running) stageState = <StageMessage theme={theme} tone="danger" icon="WifiOff" title={t("browserUi.viewDisconnected")} message={frameError} action={{ label: t("browserUi.reconnect"), icon: 'RefreshCw', tone: 'info', testID: 'server-browser-frame-retry', onPress: () => { void refreshFrame(); } }} />;
+    else if (frameError && running) stageState = <StageMessage theme={theme} tone="danger" icon="WifiOff" title={t("browserUi.viewDisconnected")} message={frameError} action={{ label: t("browserUi.reconnect"), icon: 'RefreshCw', tone: 'info', testID: 'live-browser-frame-retry', onPress: () => { void refreshFrame(); } }} />;
     else if (!session) stageState = <StageMessage theme={theme} busy tone="info" icon="Globe" title={t("browserUi.connectingToTheBrowser")} />;
     // A running browser either keeps its last picture on the stage (the pill below tells what happens next) or says it is
     // fetching one. The message below is only for a browser that is not running.
     else if (running) stageState = stale ? null : <StageMessage theme={theme} busy tone="info" icon="Globe" title={t("browserUi.fetchingTheView")} />;
     else stageState = <StageMessage theme={theme} tone={session.status === 'starting' ? 'info' : 'gray'} icon="Globe" title={session.status === 'starting' ? t("browserUi.browserIsStarting") : t("browserUi.browserHasNotStarted")} message={workspace.projectTitle ? t("browserUi.workspaceIdentity", { project: workspace.projectTitle, workspace: workspaceTitle }) : workspaceTitle}
-      action={{ label: busy || t("browserUi.startBrowser"), icon: busy ? undefined : 'Play', primary: true, busy: !!busy, disabled: !!busy || stateMutation.isPending, testID: 'server-browser-start', onPress: () => { void startBrowser(); } }} />;
+      action={{ label: busy || t("browserUi.startBrowser"), icon: busy ? undefined : 'Play', primary: true, busy: !!busy, disabled: !!busy || stateMutation.isPending, testID: 'live-browser-start', onPress: () => { void startBrowser(); } }} />;
   }
 
-  const identity = <Pressable testID="server-browser-workspace-picker" accessibilityRole="button" accessibilityLabel={t("browserUi.allBrowsersCurrently", { value1: selectedAgentTab?.accessibilityLabel || workspaceTitle })} onPress={onOpenOverview} hitSlop={{ top: 4, bottom: 4 }}
+  const identity = <Pressable testID="live-browser-workspace-picker" accessibilityRole="button" accessibilityLabel={t("browserUi.allBrowsersCurrently", { value1: selectedAgentTab?.accessibilityLabel || workspaceTitle })} onPress={onOpenOverview} hitSlop={{ top: 4, bottom: 4 }}
     style={(state) => ({ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 40, paddingRight: space.xs, borderRadius: radius.md, opacity: state.pressed ? 0.7 : 1 })}>
     <Icon name="ChevronLeft" size={18} color={colors.foregroundMuted} />
     <ProjectMark theme={theme} name={projectIdentity} size={22} />
     <View style={{ flex: 1, minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs + 2 }}>
-        <Text testID="server-browser-identity-workspace" numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: fontSize.body, fontWeight: '500' }}>{selectedAgentTab?.title || t("browserUi.manualBrowsing")}</Text>
+        <Text testID="live-browser-identity-workspace" numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: fontSize.body, fontWeight: '500' }}>{selectedAgentTab?.title || t("browserUi.manualBrowsing")}</Text>
         {glyph ? <StateGlyph theme={theme} look={glyph} size={14} /> : null}
       </View>
       <MetaLine theme={theme} parts={[workspace.projectTitle || workspaceTitle, session && hasBrowser ? pageHost(session.url) : workspaceTitle]} />
     </View>
   </Pressable>;
 
-  return <KeyboardAvoidingView testID="server-browser-screen" behavior={layout.platform === 'ios' ? 'padding' : undefined} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: colors.surface0 }}>
-    <View testID="server-browser-toolbar" style={{ backgroundColor: colors.surface0, borderBottomWidth: hairline, borderBottomColor: colors.border }}>
+  return <KeyboardAvoidingView testID="live-browser-screen" behavior={layout.platform === 'ios' ? 'padding' : undefined} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: colors.surface0 }}>
+    <View testID="live-browser-toolbar" style={{ backgroundColor: colors.surface0, borderBottomWidth: hairline, borderBottomColor: colors.border }}>
       {compactChrome ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 48, paddingLeft: space.xs + 2, paddingRight: space.sm }}>
         {identity}
         {modeSwitch}
         {moreButton}
       </View> : <>
-        {!singleWorkspace ? <View testID="server-browser-agent-toolbar" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm }}>
-          <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="server-browser-workspace-picker" onPress={onOpenOverview} />
+        {!singleWorkspace ? <View testID="live-browser-agent-toolbar" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm }}>
+          <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="live-browser-workspace-picker" onPress={onOpenOverview} />
           <BrowserAgentTabs theme={theme} groups={tabGroups} selectedWorkspaceId={workspaceId} onSelect={onSelectWorkspace} />
-          <IconButton theme={theme} icon="Plus" label={t("browserUi.openAnotherWorkspaceSBrowser")} size="sm" testID="server-browser-workspace-add" onPress={onPickWorkspace} />
-          {!!session?.agentId && !!navigation && <Button theme={theme} label={session.agentAvailability === 'unavailable' ? t("browserUi.reconnectAgent") : t("browserUi.openAgent")} icon="Bot" size="sm" variant="ghost" tone={controlLooks.agent.hue} busy={openingAgent} accessibilityLabel={t("browserUi.openLinkedAgent2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) })} testID="server-browser-identity-open-agent" onPress={() => { void openConnectedAgent(); }} />}
+          <IconButton theme={theme} icon="Plus" label={t("browserUi.openAnotherWorkspaceSBrowser")} size="sm" testID="live-browser-workspace-add" onPress={onPickWorkspace} />
+          {!!session?.agentId && !!navigation && <Button theme={theme} label={session.agentAvailability === 'unavailable' ? t("browserUi.reconnectAgent") : t("browserUi.openAgent")} icon="Bot" size="sm" variant="ghost" tone={controlLooks.agent.hue} busy={openingAgent} accessibilityLabel={t("browserUi.openLinkedAgent2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) })} testID="live-browser-identity-open-agent" onPress={() => { void openConnectedAgent(); }} />}
         </View> : null}
-        {running && session.tabs.length > 0 ? <View testID="server-browser-web-tabs" style={{ flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: space.sm, gap: space.xs, backgroundColor: colors.surface1, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
+        {running && session.tabs.length > 0 ? <View testID="live-browser-web-tabs" style={{ flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: space.sm, gap: space.xs, backgroundColor: colors.surface1, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ alignItems: 'center', gap: space.xs }}>
             {session.tabs.map((tab) => {
               const canClose = !tab.pinned && session.tabs.length > 1;
@@ -1027,20 +1027,20 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
                 </Pressable> : null}
               </View>;
             })}
-            {session.tabs.length < (session.settings?.maxTabs || 20) ? <IconButton theme={theme} icon="Plus" label={t("browserUi.newWebTab")} size="sm" disabled={!!busy} testID="server-browser-web-tab-new" onPress={() => {
+            {session.tabs.length < (session.settings?.maxTabs || 20) ? <IconButton theme={theme} icon="Plus" label={t("browserUi.newWebTab")} size="sm" disabled={!!busy} testID="live-browser-web-tab-new" onPress={() => {
               if (session.mode === 'manual') void perform({ kind: 'newTab' }, t("browserUi.creatingATab"));
               else autoTakeover({ kind: 'newTab' }, displayedRef.current);
             }} /> : null}
           </ScrollView>
         </View> : null}
-        <View testID="server-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, borderTopWidth: hairline, borderTopColor: colors.border }}>
-          {singleWorkspace ? <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="server-browser-workspace-picker" onPress={onOpenOverview} /> : null}
+        <View testID="live-browser-nav" style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, height: 40, paddingHorizontal: space.sm, borderTopWidth: hairline, borderTopColor: colors.border }}>
+          {singleWorkspace ? <IconButton theme={theme} icon="LayoutGrid" label={t("browserUi.allBrowsers")} size="sm" testID="live-browser-workspace-picker" onPress={onOpenOverview} /> : null}
           {back}
-          <IconButton theme={theme} icon="ArrowRight" label={t("browserUi.forward")} size="sm" disabled={!navigable} testID="server-browser-forward" onPress={() => navigateOrTakeOver({ kind: 'forward' }, t("browserUi.goingForward"))} />
+          <IconButton theme={theme} icon="ArrowRight" label={t("browserUi.forward")} size="sm" disabled={!navigable} testID="live-browser-forward" onPress={() => navigateOrTakeOver({ kind: 'forward' }, t("browserUi.goingForward"))} />
           {reload}
           <View style={{ width: space.xs }} />
           {addressField}
-          <Button theme={theme} label={activeProfileLabel} icon={session?.forkedFrom ? 'GitFork' : 'User'} size="sm" variant="ghost" testID="server-browser-profile-button" onPress={() => setSheet('profile')} />
+          <Button theme={theme} label={activeProfileLabel} icon={session?.forkedFrom ? 'GitFork' : 'User'} size="sm" variant="ghost" testID="live-browser-profile-button" onPress={() => setSheet('profile')} />
           {tabsButton}
           {keyboardButton}
           {modeSwitch}
@@ -1049,29 +1049,29 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       </>}
     </View>
 
-    <View testID="server-browser-stage" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setStageHidden(width <= 0 || height <= 0); setStageSize((current) => current.width === width && current.height === height ? current : { width, height }); }}
+    <View testID="live-browser-stage" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setStageHidden(width <= 0 || height <= 0); setStageSize((current) => current.width === width && current.height === height ? current : { width, height }); }}
       {...panResponder.panHandlers} style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', backgroundColor: colors.surface1 }}>
       <SwipeShield enabled={keyboardOn} width={stageSize.width} height={stageSize.height} onSwipe={finishDrag}>
       {/* The page edge shows who drives it: violet while the Agent is in control, amber while you are. */}
       {shown ? <View pointerEvents="none" style={{ position: 'absolute', left: geometry.offsetX - 2, top: geometry.offsetY - 2, width: geometry.imageWidth + 4, height: geometry.imageHeight + 4, borderWidth: 2, borderColor: withAlpha(hue(theme, controlLooks[session?.mode === 'manual' ? 'manual' : 'agent'].hue), 0.6) }} /> : null}
       {stale && staleGeometry ? <View pointerEvents="none" style={{ position: 'absolute', left: staleGeometry.offsetX, top: staleGeometry.offsetY, width: staleGeometry.imageWidth, height: staleGeometry.imageHeight }}>
-        <Image fadeDuration={0} testID="server-browser-stale-image" accessibilityLabel={t("browserUi.lastPageView")} source={{ uri: stale.dataUrl }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+        <Image fadeDuration={0} testID="live-browser-stale-image" accessibilityLabel={t("browserUi.lastPageView")} source={{ uri: stale.dataUrl }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
       </View> : null}
       {/* Every picture is a new Image; fadeDuration 0 stops Android fading each one in from the stage background. */}
       {/* The frame node stays mounted while the browser runs, so keyboard focus survives every picture change; without a picture it shrinks to 1 px. */}
-      {hasBrowser ? <Pressable ref={setFrameNode} testID="server-browser-frame" accessibilityRole="imagebutton" accessibilityLabel={agentControlled ? t("browserUi.pageViewControlledByTheAgent") : t("browserUi.pageViewClickToTypeOrSwipe")} disabled={!shown}
+      {hasBrowser ? <Pressable ref={setFrameNode} testID="live-browser-frame" accessibilityRole="imagebutton" accessibilityLabel={agentControlled ? t("browserUi.pageViewControlledByTheAgent") : t("browserUi.pageViewClickToTypeOrSwipe")} disabled={!shown}
         onPressIn={(event) => { suppressFrameClick.current = false; pressTarget.current = displayedRef.current ? { ...displayedRef.current } : null; const { locationX, locationY } = event.nativeEvent; pressLocation.current = Number.isFinite(locationX) && Number.isFinite(locationY) ? { x: locationX, y: locationY } : null; }} onPress={pressFrame}
         style={shown ? { position: 'absolute', inset: 0, ...(agentControlled ? { cursor: 'auto' } : manualMode && !canClick ? webCursor('progress') : null) } : { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0 }}>
         {shown ? <View pointerEvents="none" style={{ position: 'absolute', left: geometry.offsetX, top: geometry.offsetY, width: geometry.imageWidth, height: geometry.imageHeight }}>
           {Platform.OS !== 'web' && loadedFrame && loadedFrame.id !== shown.id ? <Image key={loadedFrame.id} fadeDuration={0} accessibilityLabel={t("browserUi.previousPageView")} source={{ uri: loadedFrame.dataUrl }} resizeMode="contain" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }} /> : null}
-          <FrameCanvas frameId={shown.id} dataUrl={shown.dataUrl} testID="server-browser-image" accessibilityLabel={t("browserUi.serverPage")}
+          <FrameCanvas frameId={shown.id} dataUrl={shown.dataUrl} testID="live-browser-image" accessibilityLabel={t("browserUi.serverPage")}
             onLoad={() => { if (frameRef.current?.id === shown.id && frameInScope(shown, sessionRef.current)) { displayedRef.current = { tabId: shown.tabId, viewRevision: shown.viewRevision, ...(shown.inputScope ? { inputScope: shown.inputScope } : {}), ...(shown.documentScope ? { documentScope: shown.documentScope } : {}) }; setDisplayedId(shown.id); setLoadedFrame(shown); setStaleFrame(null); } }}
             onError={() => { setFrameError(t("browserUi.viewFailedToLoad")); clearFrame(); }} />
         </View> : null}
       </Pressable> : null}
       </SwipeShield>
       {/* The slot that composes is invisible, so what the input method holds is shown here until it is committed. */}
-      {composing !== null && shown ? <View pointerEvents="none" testID="server-browser-composing" style={{ position: 'absolute', top: space.sm, right: space.sm, zIndex: 6, maxWidth: '70%', flexDirection: 'row', alignItems: 'center', gap: space.xs, padding: 3, paddingLeft: space.sm, borderRadius: radius.md, backgroundColor: colors.surface0, borderWidth: hairline, borderColor: withAlpha(toneColor(theme, 'warning', 'mark'), 0.5) }}>
+      {composing !== null && shown ? <View pointerEvents="none" testID="live-browser-composing" style={{ position: 'absolute', top: space.sm, right: space.sm, zIndex: 6, maxWidth: '70%', flexDirection: 'row', alignItems: 'center', gap: space.xs, padding: 3, paddingLeft: space.sm, borderRadius: radius.md, backgroundColor: colors.surface0, borderWidth: hairline, borderColor: withAlpha(toneColor(theme, 'warning', 'mark'), 0.5) }}>
         <View style={{ width: 10, height: 10, alignItems: 'center', justifyContent: 'center' }}><Ping size={8} color={toneColor(theme, 'warning', 'mark')} /><StatusDot theme={theme} tone="warning" size={8} /></View>
         <Badge theme={theme} solid tone="warning" icon="Languages" label={composing ? t("browserUi.composingInput", { value1: lastChars(composing, 16) }) : t("browserUi.composingInput2")} />
       </View> : null}

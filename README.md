@@ -1,4 +1,4 @@
-# 服务器浏览器 Server Browser 0.13
+# Live Browser Live Browser 0.13
 
 0.10.1：修复 Android App 的 Hermes 默认求值器无法加载最近画面缓存：改用闭包，保留逐主机隔离、访问顺序淘汰、字节预算、过期和卸载清理。
 
@@ -12,9 +12,9 @@ Paseo 插件：在 daemon 所在的 Linux 主机上运行 Chromium，手机和�
 
 ## Languages / 语言
 
-在 **Paseo 设置 → 插件 → 服务器浏览器 → 语言** 中选择 **跟随系统**（默认）、**English** 或 **简体中文**。更改后，已打开的插件界面会更新，不必刷新页面；设置保存在当前 daemon，重新连接后仍然生效。跟随系统时使用设备语言，没有对应翻译时显示英文。网页内容和已经保存的 Agent 回复保留原来的语言。
+在 **Paseo 设置 → 插件 → Live Browser → 语言** 中选择 **跟随系统**（默认）、**English** 或 **简体中文**。更改后，已打开的插件界面会更新，不必刷新页面；设置保存在当前 daemon，重新连接后仍然生效。跟随系统时使用设备语言，没有对应翻译时显示英文。网页内容和已经保存的 Agent 回复保留原来的语言。
 
-自定义语言放在 daemon 主机的 `~/.paseo/plugin-data/server-browser/locales/`；设置了 `PASEO_HOME` 时，则为 `$PASEO_HOME/plugin-data/server-browser/locales/`。语言设置里显示实际目录、翻译覆盖率和文件问题。
+自定义语言放在 daemon 主机的 `~/.paseo/plugin-data/live-browser/locales/`；设置了 `PASEO_HOME` 时，则为 `$PASEO_HOME/plugin-data/live-browser/locales/`。语言设置里显示实际目录、翻译覆盖率和文件问题。
 
 1. 复制目录里的 `templates/en.json`（或 `templates/zh-CN.json`），放到 `locales/`，以语言代码命名，例如 `ko.json` 或 `pt-BR.json`。
 2. 把 `$meta.name` 改成语言自己的名称，例如 `"$meta": { "name": "한국어" }`。保留分组名和消息键，只翻译值。
@@ -27,7 +27,7 @@ Paseo 插件：在 daemon 所在的 Linux 主机上运行 Chromium，手机和�
 
 ## 界面
 
-侧栏打开 **服务器浏览器**。网页占据几乎整个面板，四周只有很薄的一圈工具：
+侧栏打开 **Live Browser**。网页占据几乎整个面板，四周只有很薄的一圈工具：
 
 - **电脑（两行）**：第一行是浏览器标签，每个工作区的浏览器一个；圆点颜色代表项目，多个项目时标签前显示项目标记和项目名。
   标签只切换你在看哪个浏览器，不改动网页。左侧 **所有浏览器** 打开总览，**+** 打开任意工作区（包括还没启动浏览器的），
@@ -53,12 +53,12 @@ Paseo 插件：在 daemon 所在的 Linux 主机上运行 Chromium，手机和�
 谁在控制，以及“Agent 操作中”“待审批”“需登录”等彩色状态，可搜索并筛选“Agent 进行中”“待接管”（带数量）。缩略图每个网页只取一次，
 不会持续轮询；点击只切换查看对象，不导航网页，也不接管另一个任务。
 
-**Agent 运行中不等于正在操作浏览器。** 总览只列出已经创建的服务器浏览器会话；没有接入本插件的普通 Agent、
+**Agent 运行中不等于正在操作浏览器。** 总览只列出已经创建的 Live Browser 会话；没有接入本插件的普通 Agent、
 Paseo 自带的浏览器工具不会被当成操作者。每个工作区有独立的浏览器和登录目录，每个工作区的浏览器关联一个专用浏览器 Agent。
 
 ## 使用
 
-- **入口**：侧栏、工作区面板、Command Center（“打开服务器浏览器”“打开当前工作区的服务器浏览器”）和 `/server-browser`。
+- **入口**：侧栏、工作区面板、Command Center（“打开 Live Browser”“打开当前工作区的 Live Browser”）和 `/live-browser`。
 - **网页标签**：点地址栏旁的数字（手机在 Agent 模式下为 **⋯ → 标签页**）查看全部标签；手动时可切换、固定、关闭或新建。
   默认最多 20 个标签，达到上限时拒绝新建；固定的标签要先取消固定才能关闭。
 - **操作**：手动模式下点击网页。电脑上点一下画面后可以直接打字，连续输入和回车按顺序送达，画面刷新不会打断；
@@ -106,7 +106,7 @@ Paseo 自带的浏览器工具不会被当成操作者。每个工作区有独�
   工作区归档会自动停止 Chromium、取消自动恢复、释放会话资源，但保留资料；工作区恢复后，之后的工作区列表里再次出现它时，浏览器可以重新启动。
   在这里停止或删除的浏览器同样如此，包括插件启动前就已归档、没收到归档通知的工作区。
 - **用本机浏览器打开**：用手机或电脑的默认浏览器打开当前网址（Paseo 桌面端另有“在 Paseo 本机浏览器打开”）；本机打开不共享
-  服务器浏览器的登录状态，localhost 指向你自己的设备。
+  Live Browser 的登录状态，localhost 指向你自己的设备。
 
 ## 画面与流量
 
@@ -123,13 +123,13 @@ Paseo 自带的浏览器工具不会被当成操作者。每个工作区有独�
 ## 浏览器 Agent
 
 **⋯ → 连接浏览器 Agent** 用你选择的 Agent Profile（默认列表里的第一个）在该工作区新建一个 Agent，并只给它一个名为
-`server_browser` 的 MCP 服务器；随后发送一条简短的准备消息（会用掉一次模型回合），然后把控制权交给 Agent。
+`live_browser` 的 MCP 服务器；随后发送一条简短的准备消息（会用掉一次模型回合），然后把控制权交给 Agent。
 已有的其他 Agent 不会被修改，也不会全局抢占 Paseo 自带的浏览器工具。
 
 关联的 Agent 已关闭（未载入）时仍然算作可用，打开时由 Paseo 自动载入，不会再建一个新的；重新连接时优先复用已保存的
 那个 Agent。只有已归档或已不存在的 Agent 才会被替换。暂时无法查询 Agent 状态时会提示重试，不会把连接失败当作已归档并直接创建替代 Agent。
 
-`server_browser` 是通过一个小 bridge 连接到这个浏览器的 Playwright MCP。bridge 由插件按自己的源码（`server/bridge-source.ts`）
+`live_browser` 是通过一个小 bridge 连接到这个浏览器的 Playwright MCP。bridge 由插件按自己的源码（`server/bridge-source.ts`）
 写入数据目录，Agent 用 daemon 的 Node.js 运行它：
 
 - 只提供一份固定清单里的 Playwright MCP 0.0.82 工具，清单外的工具（包括以后版本新增的）一律拒绝。
@@ -173,7 +173,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
   它不下载 Chromium，也不修改 Agent 配置或创建浏览器 Profile。
 - 插件会从运行时目录加载代码，所以它必须是当前用户自己的真实目录（不能是符号链接）；脚本和插件都会把它设为 0700，
   不符合时拒绝使用并说明原因。
-- **Chromium**：插件依次使用 `PASEO_SERVER_BROWSER_EXECUTABLE`、Playwright 缓存（`%LOCALAPPDATA%\ms-playwright`（Windows）、`~/.cache/ms-playwright` 或 `PLAYWRIGHT_BROWSERS_PATH`）
+- **Chromium**：插件依次使用 `PASEO_LIVE_BROWSER_EXECUTABLE`、Playwright 缓存（`%LOCALAPPDATA%\ms-playwright`（Windows）、`~/.cache/ms-playwright` 或 `PLAYWRIGHT_BROWSERS_PATH`）
   中最新的 `chromium-headless-shell`、运行时 Playwright 自带版本。没有时可以用运行时里的 Playwright 安装 headless shell
   （从 Playwright 的下载源获取）：`node <运行时目录>/node_modules/playwright/cli.js install chromium-headless-shell`。
 - **系统库与字体**：Chromium 使用主机的系统库和字体。缺少的动态库（例如 `libgbm.so.1`）可以放进运行时目录的 `lib/`，
@@ -182,11 +182,11 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 
 | 环境变量（daemon 进程） | 用途 | 默认 |
 | --- | --- | --- |
-| `PASEO_SERVER_BROWSER_RUNTIME` | 运行时目录（Playwright、MCP、正文提取库，可选 `lib/`、`fonts.conf`） | `~/.local/share/paseo-server-browser` |
-| `PASEO_SERVER_BROWSER_DATA` | 各工作区的浏览器数据目录 | `<运行时目录>/visual` |
-| `PASEO_SERVER_BROWSER_EXECUTABLE` | 显式指定 Chromium / Chrome 可执行文件 | 自动查找 |
-| `PASEO_SERVER_BROWSER_PROXY` | 只给共享浏览器设置代理（`host:port` 或 `scheme://host:port`；含账号密码时拒绝启动，因为它会出现在 Chromium 命令行里） | 不设置时沿用 daemon 的 `HTTP(S)_PROXY` / `ALL_PROXY` |
-| `PASEO_SERVER_BROWSER_SANDBOX` | `1` 总是开启 Chromium 沙箱（主机不支持时启动失败）；`0` 总是关闭 | 不设置时自动：先开沙箱，主机不支持时改用 `--no-sandbox` 并在页面诊断里提示 |
+| `PASEO_LIVE_BROWSER_RUNTIME` | 运行时目录（Playwright、MCP、正文提取库，可选 `lib/`、`fonts.conf`） | `~/.local/share/paseo-live-browser` |
+| `PASEO_LIVE_BROWSER_DATA` | 各工作区的浏览器数据目录 | `<运行时目录>/visual` |
+| `PASEO_LIVE_BROWSER_EXECUTABLE` | 显式指定 Chromium / Chrome 可执行文件 | 自动查找 |
+| `PASEO_LIVE_BROWSER_PROXY` | 只给共享浏览器设置代理（`host:port` 或 `scheme://host:port`；含账号密码时拒绝启动，因为它会出现在 Chromium 命令行里） | 不设置时沿用 daemon 的 `HTTP(S)_PROXY` / `ALL_PROXY` |
+| `PASEO_LIVE_BROWSER_SANDBOX` | `1` 总是开启 Chromium 沙箱（主机不支持时启动失败）；`0` 总是关闭 | 不设置时自动：先开沙箱，主机不支持时改用 `--no-sandbox` 并在页面诊断里提示 |
 
 ## 数据与隐私
 
@@ -245,7 +245,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
   监听 127.0.0.1 的端口，`hidepid` 只隐藏进程，不隐藏套接字。根本的修法是 Chromium 改用 `--remote-debugging-pipe`，再由插件提供一个
   需要令牌的本机代理给 Playwright MCP 连接；这要改写浏览器的启动方式和所有连接它的路径，本版没有做。**请只在不与他人共用的主机上使用。**
 - 默认开启 Chromium 沙箱：网页进程在独立的用户命名空间和系统调用过滤中运行。主机不支持时自动改用 `--no-sandbox`，
-  并在页面诊断里提示；`PASEO_SERVER_BROWSER_SANDBOX` 可以强制开或关。
+  并在页面诊断里提示；`PASEO_LIVE_BROWSER_SANDBOX` 可以强制开或关。
 - Agent 的每次操作都持有一个租约：浏览器 Agent 放弃等待的申请不会留下租约，2 分钟没有续期的租约自动失效，
   Agent 新开标签页时租约保留到页面加载完成或超时。读取标题、测量宽度和读取正文都有各自的时限，关闭浏览器不会排在卡住的操作后面。
 - 这不是对本机全权限 Agent 的安全沙箱：授权的本地进程仍有自己的系统权限。
@@ -258,11 +258,11 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 - Agent 开的端口只看 daemon 所在网络命名空间里的套接字：在容器、Codex 沙箱等其他网络命名空间里监听的端口看不到，共享浏览器也连不上它们。
   daemon 以 root 运行时只列 root 自己的进程。
 - 只支持 Linux daemon 主机，已在 x86-64 + Chromium headless shell 上验证。自动查找按主机的 CPU 认 Playwright 的目录名
-  （x86-64 是 `chrome-headless-shell-linux64`，ARM64 是 `chrome-headless-shell-linux-arm64`）；找不到时用 `PASEO_SERVER_BROWSER_EXECUTABLE` 指定。
+  （x86-64 是 `chrome-headless-shell-linux64`，ARM64 是 `chrome-headless-shell-linux-arm64`）；找不到时用 `PASEO_LIVE_BROWSER_EXECUTABLE` 指定。
 - 没有下载管理、音视频和完整的键盘快捷键映射。剪贴板只能单向粘贴纯文本到网页，不能把网页里复制的内容带回本机。
 - 输入法在电脑网页端验证（用调试协议模拟 Chromium 的组合事件，没有逐一验证各系统的真实输入法）；手机打字使用输入栏，不在画面上弹出系统键盘。
 - 网页里的 iframe 每跳到一份新文档都会结束当前输入并提示，iframe 不停自动刷新的网页上打字会被打断。
-- 用 `PASEO_SERVER_BROWSER_EXECUTABLE` 换成完整的 Chrome 或 Chromium 时，Chromium 默认做站点隔离，跨站 iframe 跑在独立进程里。
+- 用 `PASEO_LIVE_BROWSER_EXECUTABLE` 换成完整的 Chrome 或 Chromium 时，Chromium 默认做站点隔离，跨站 iframe 跑在独立进程里。
   插件会为每个这样的 iframe 单独接一个调试会话，用来发现它换了文档；默认的 headless shell 不需要这样做。
 - 每个浏览器最多记住最近 64 台打过字的设备的输入序号，更早的设备被挤出后，服务器只记一个下限，新界面会自动从下限之上编号。
   插件更新后仍开着旧版界面的设备不知道这个下限：如果服务器已经不记得它，它打的字会被拒绝并提示，刷新页面换成新界面即可。
@@ -279,13 +279,13 @@ npm run test:ui   # Playwright 在桌面 1120×760 和手机 390×844 下检查�
 ```
 
 已有运行时的验收环境不需要重装依赖。用一个真实临时目录作为运行时根目录，将已安装的 `node_modules` 复制或写时复制到其中，
-只读复用 Chromium、可选 `lib/` 和字体配置，再通过 `PASEO_SERVER_BROWSER_RUNTIME` 指到它。
+只读复用 Chromium、可选 `lib/` 和字体配置，再通过 `PASEO_LIVE_BROWSER_RUNTIME` 指到它。
 运行时根目录不能是符号链接，`node_modules` 也不能链接到目录外，否则 MCP 可执行文件的真实路径校验会拒绝启动。
-`PASEO_SERVER_BROWSER_DATA` 可进一步把测试数据放到另一个临时目录。若测试 daemon 需要浏览器，启动 daemon 前也要设置这些变量。
+`PASEO_LIVE_BROWSER_DATA` 可进一步把测试数据放到另一个临时目录。若测试 daemon 需要浏览器，启动 daemon 前也要设置这些变量。
 测试前清除 `PASEO_AGENT_ID`、`PASEO_AGENT_CWD`，并把 `PASEO_HOME` 指到临时目录，避免调用当前会话或默认 daemon。
 
 - `npm run preview:build` 生成 `preview/dist/`（`node scripts/preview.mjs --serve` 在 `127.0.0.1:4196` 提供，可用
-  `SERVER_BROWSER_PREVIEW_PORT` 改端口），不需要 daemon；数据与画面来自 `preview/fixtures.js` 和 `preview/fixtures/*.jpg`
+  `LIVE_BROWSER_PREVIEW_PORT` 改端口），不需要 daemon；数据与画面来自 `preview/fixtures.js` 和 `preview/fixtures/*.jpg`
   （由 `preview/make-frames.mjs` 渲染的虚构网页）。
 - 缺少系统 Chromium 库的主机照常用 `LD_LIBRARY_PATH` 指向运行库；`BROWSER_TEST_EXECUTABLE` 可以指定测试用的 Chromium。
 - `tests/live-*.mjs` 是连接真实 daemon 的验收脚本，不属于 `npm test`，必须显式指定工作区和 Profile，缺少配置时在连接前停止：
@@ -298,7 +298,7 @@ npm run test:ui   # Playwright 在桌面 1120×760 和手机 390×844 下检查�
 | `live-typing-check.mjs`（`npm run test:typing`） | `BROWSER_TEST_WORKSPACE` | 启动该工作区浏览器并切到手动，打开本机临时表单页（另开一个标签页），在真实网页端的画面上按三种速度打字加回车、用输入法输入，并检查组合中途换文档或换标签页时文字不会送到任何页面，经调试端口核对网页收到的内容 |
 
 需要两个工作区的脚本里，两个工作区必须不同，ID 从目标 daemon 中选择。界面入口默认 `http://127.0.0.1:6767`，可用 `BROWSER_TEST_BASE_URL` 覆盖，
-WebSocket 地址可用 `BROWSER_TEST_DAEMON_URL` 覆盖；数据目录按 `PASEO_SERVER_BROWSER_DATA` / `PASEO_SERVER_BROWSER_RUNTIME` 解析。
+WebSocket 地址可用 `BROWSER_TEST_DAEMON_URL` 覆盖；数据目录按 `PASEO_LIVE_BROWSER_DATA` / `PASEO_LIVE_BROWSER_RUNTIME` 解析。
 测试报告和截图写到 `artifacts/`，已被 `.gitignore` 排除。
 
 ## 许可

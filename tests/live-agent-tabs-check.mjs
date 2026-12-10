@@ -18,7 +18,7 @@ const daemon=new DaemonClient({url:daemonUrl,clientId:'agent-tabs-read-only-acce
 const paseo=createPaseoApi(daemon);
 const rpc=(method,input)=>{
   assert(['browser.state','browser.overview','browser.options'].includes(method),'Acceptance RPCs are read-only');
-  return daemon.invokePluginRpc('server-browser',method,input);
+  return daemon.invokePluginRpc('live-browser',method,input);
 };
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const record=(name,details)=>report.checks.push({name,passed:true,...(details?{details}:{})});
@@ -72,12 +72,12 @@ async function installGuard(page) {
 async function open(page) {
   await installGuard(page);
   await page.goto(baseUrl);
-  const entry=page.getByRole('button',{name:'服务器浏览器',exact:true});
+  const entry=page.getByRole('button',{name:'Live Browser',exact:true});
   const menu=page.getByRole('button',{name:'Open menu',exact:true});
   await waitFor(async()=>await entry.isVisible() || await menu.isVisible(),'Paseo navigation did not load',30_000);
   if(!await entry.isVisible())await menu.click();
   await entry.click();
-  await page.getByTestId('server-browser-toolbar').waitFor({timeout:30_000});
+  await page.getByTestId('live-browser-toolbar').waitFor({timeout:30_000});
 }
 async function closeSheet(page) {
   const dialog=page.getByRole('dialog').first();
@@ -88,29 +88,29 @@ async function closeSheet(page) {
 }
 /** Page tabs live in a sheet: the tab-count button, or ··· → 标签页 on phones while the Agent is in control. */
 async function pageTabIds(page) {
-  const button=page.getByTestId('server-browser-tabs');
+  const button=page.getByTestId('live-browser-tabs');
   if(await button.isVisible())await button.click();
-  else { await page.getByTestId('server-browser-menu').click(); await page.getByRole('button',{name:/^标签页 \d+$/}).click(); }
-  const rows=page.locator('[data-testid^="server-browser-tab-"]');
+  else { await page.getByTestId('live-browser-menu').click(); await page.getByRole('button',{name:/^标签页 \d+$/}).click(); }
+  const rows=page.locator('[data-testid^="live-browser-tab-"]');
   await rows.first().waitFor();
-  const tabs=await rows.evaluateAll(elements=>elements.map(element=>({id:element.getAttribute('data-testid').replace('server-browser-tab-',''),text:element.innerText})));
+  const tabs=await rows.evaluateAll(elements=>elements.map(element=>({id:element.getAttribute('data-testid').replace('live-browser-tab-',''),text:element.innerText})));
   await closeSheet(page);
   return tabs;
 }
 async function selectBrowser(page,workspaceId,desktop) {
   if(desktop) {
-    const top=page.getByTestId(`server-browser-agent-tab-${workspaceId}`);
+    const top=page.getByTestId(`live-browser-agent-tab-${workspaceId}`);
     await top.scrollIntoViewIfNeeded();
     await top.click();
     await waitFor(async()=>await top.getAttribute('aria-selected')==='true','The selected Agent tab is not announced');
     await waitFor(async()=>{
-      const tab=await top.boundingBox(),strip=await page.getByTestId('server-browser-agent-tabs').boundingBox();
+      const tab=await top.boundingBox(),strip=await page.getByTestId('live-browser-agent-tabs').boundingBox();
       return tab && strip && tab.width<=strip.width+1 && tab.x>=strip.x-1 && tab.x+tab.width<=strip.x+strip.width+1;
     },'The selected Agent tab is clipped by the available top-row width');
   } else {
-    await page.getByTestId('server-browser-workspace-picker').click();
-    await page.getByTestId(`server-browser-overview-card-${workspaceId}`).click();
-    await page.getByTestId('server-browser-overview').waitFor({state:'hidden'});
+    await page.getByTestId('live-browser-workspace-picker').click();
+    await page.getByTestId(`live-browser-overview-card-${workspaceId}`).click();
+    await page.getByTestId('live-browser-overview').waitFor({state:'hidden'});
   }
   const expected=beforeStates[workspaceId].tabs;
   const shown=await waitFor(async()=>{
@@ -119,18 +119,18 @@ async function selectBrowser(page,workspaceId,desktop) {
   },'Webpage tabs do not belong to the selected browser');
   for(const tab of expected)assert(shown.find(item=>item.id===tab.id).text.includes(tab.title || '新标签页'),'Webpage tab title does not match its server target');
   const fresh=await rpc('browser.state',{workspaceId});
-  assert(JSON.stringify(browserIdentity(fresh))===JSON.stringify(browserIdentity(beforeStates[workspaceId])),'Selecting a browser changed its server browser state');
+  assert(JSON.stringify(browserIdentity(fresh))===JSON.stringify(browserIdentity(beforeStates[workspaceId])),'Selecting a browser changed its Live Browser state');
 }
 async function toolbarShot(page,name) {
   // This exact locator excludes the stage, including all business-page pixels.
-  await page.getByTestId('server-browser-toolbar').screenshot({path:path.join(output,name)});
+  await page.getByTestId('live-browser-toolbar').screenshot({path:path.join(output,name)});
   report.screenshots.push(name);
 }
 async function inspectLayout(page,label,desktop) {
   const value=await page.evaluate(()=>{
     const get=id=>document.querySelector(`[data-testid="${id}"]`);
     const box=element=>{const rect=element.getBoundingClientRect();return{x:rect.x,y:rect.y,width:rect.width,height:rect.height};};
-    return{viewport:{width:innerWidth,height:innerHeight},toolbar:box(get('server-browser-toolbar')),shell:box(get('server-browser-shell')),stage:box(get('server-browser-stage')),documentWidth:document.documentElement.scrollWidth,shellScrollHeight:get('server-browser-shell').scrollHeight,shellHeight:get('server-browser-shell').clientHeight,visibleOverview:!!get('server-browser-overview')};
+    return{viewport:{width:innerWidth,height:innerHeight},toolbar:box(get('live-browser-toolbar')),shell:box(get('live-browser-shell')),stage:box(get('live-browser-stage')),documentWidth:document.documentElement.scrollWidth,shellScrollHeight:get('live-browser-shell').scrollHeight,shellHeight:get('live-browser-shell').clientHeight,visibleOverview:!!get('live-browser-overview')};
   });
   assert(value.toolbar.height<=(desktop?82:50.5),'Browser chrome must stay within two rows on desktop and one on phones');
   assert(value.documentWidth<=value.viewport.width+1,'Browser chrome must not cause horizontal page overflow');
@@ -151,26 +151,26 @@ try {
   for(const size of [{width:1440,height:900,name:'desktop-1440x900',mobile:false},{width:390,height:844,name:'mobile-390x844',mobile:true},{width:320,height:568,name:'mobile-320x568',mobile:true}]) {
     const context=await browser.newContext({viewport:{width:size.width,height:size.height},isMobile:size.mobile,hasTouch:size.mobile,deviceScaleFactor:1,colorScheme:size.mobile?'light':'dark'});
     const page=await context.newPage();await open(page);
-    const desktop=await page.getByTestId('server-browser-agent-tabs').isVisible();
+    const desktop=await page.getByTestId('live-browser-agent-tabs').isVisible();
     assert.equal(desktop,!size.mobile,'Desktop shows the tab strip; phones keep a single row and switch in the overview');
     for(const workspaceId of workspaceIds) {
       const item=overview.items.find(item=>item.workspace.id===workspaceId);assert(item);
       const linked=item.agent && item.agent.id===item.session.agentId?item.agent:null;
       const expected=linked?linked.title:item.session.agentId?'Agent 暂不可用':'手动浏览';
       if(desktop) {
-        const tab=page.getByTestId(`server-browser-agent-tab-${workspaceId}`);
+        const tab=page.getByTestId(`live-browser-agent-tab-${workspaceId}`);
         await tab.waitFor();assert.equal(await tab.getAttribute('role'),'tab');
         assert((await tab.innerText()).includes(expected),'Tabs must display the exact linked Agent or an explicit manual browser');
         const label=await tab.getAttribute('aria-label');
         assert(label?.includes(item.workspace.title) && label.includes(expected) && label.includes(item.workspace.projectTitle || '项目'),'Tab labels name the project, the Agent and the workspace');
         assert(await tab.evaluate(element=>[...element.querySelectorAll('div')].some(dot=>{const style=getComputedStyle(dot);return style.width==='8px'&&style.height==='8px'&&style.backgroundColor!=='rgba(0, 0, 0, 0)';})),'Each tab carries its project color dot');
       } else {
-        await page.getByTestId('server-browser-workspace-picker').click();
-        const card=page.getByTestId(`server-browser-overview-card-${workspaceId}`);
+        await page.getByTestId('live-browser-workspace-picker').click();
+        const card=page.getByTestId(`live-browser-overview-card-${workspaceId}`);
         await card.waitFor();
         assert((await card.innerText()).includes(expected),'Overview rows display the exact linked Agent or an explicit manual browser');
         assert((await card.getAttribute('aria-label'))?.includes(item.workspace.title),'Overview rows name the workspace');
-        await page.getByTestId('server-browser-overview-back').click();
+        await page.getByTestId('live-browser-overview-back').click();
       }
     }
     await selectBrowser(page,workspaceIds[0],desktop);
@@ -180,20 +180,20 @@ try {
     await toolbarShot(page,`${size.name}-linked-toolbar.png`);
     await selectBrowser(page,workspaceIds[0],desktop);
     if(desktop) {
-      const selectedTop=page.getByTestId(`server-browser-agent-tab-${workspaceIds[0]}`);
+      const selectedTop=page.getByTestId(`live-browser-agent-tab-${workspaceIds[0]}`);
       await selectedTop.focus();
       assert(await selectedTop.evaluate(element=>element===document.activeElement),'Selected Agent tab can receive keyboard focus');
       await selectedTop.press('Enter');
       await waitFor(async()=>await selectedTop.getAttribute('aria-selected')==='true','Keyboard activation must preserve the selected tab');
     }
     record(`${size.name}: exact Agent identity, project dots and browser/page tab selection preserve server state`);
-    await page.getByTestId('server-browser-workspace-picker').click();
-    await page.getByTestId('server-browser-overview').waitFor();
+    await page.getByTestId('live-browser-workspace-picker').click();
+    await page.getByTestId('live-browser-overview').waitFor();
     await page.getByLabel('搜索项目、工作区、Agent 或页面').fill('');
-    await page.getByTestId(`server-browser-overview-card-${workspaceIds[1]}`).click();
-    await page.getByTestId('server-browser-overview').waitFor({state:'hidden'});
-    if(desktop)await waitFor(async()=>await page.getByTestId(`server-browser-agent-tab-${workspaceIds[1]}`).getAttribute('aria-selected')==='true','Overview selection did not update the Agent tab');
-    else await waitFor(async()=>(await page.getByTestId('server-browser-workspace-picker').getAttribute('aria-label')||'').includes(overview.items.find(item=>item.workspace.id===workspaceIds[1]).workspace.title),'Overview selection did not update the current browser');
+    await page.getByTestId(`live-browser-overview-card-${workspaceIds[1]}`).click();
+    await page.getByTestId('live-browser-overview').waitFor({state:'hidden'});
+    if(desktop)await waitFor(async()=>await page.getByTestId(`live-browser-agent-tab-${workspaceIds[1]}`).getAttribute('aria-selected')==='true','Overview selection did not update the Agent tab');
+    else await waitFor(async()=>(await page.getByTestId('live-browser-workspace-picker').getAttribute('aria-label')||'').includes(overview.items.find(item=>item.workspace.id===workspaceIds[1]).workspace.title),'Overview selection did not update the current browser');
     await selectBrowser(page,workspaceIds[0],desktop);
     assert.equal(await page.evaluate(()=>globalThis.__agentTabsBlockedWrites),0);
     record(`${size.name}: overview and keyboard accessibility remain available without browser writes`);
@@ -202,7 +202,7 @@ try {
   report.passed=true;
 } catch(error) {
   report.passed=false;report.failure=error.stack||String(error);console.error(report.failure);process.exitCode=1;
-  if(browser)for(const [index,page]of browser.contexts().flatMap(context=>context.pages()).entries())if(await page.getByTestId('server-browser-toolbar').isVisible())await toolbarShot(page,`failure-toolbar-${index}.png`).catch(()=>{});
+  if(browser)for(const [index,page]of browser.contexts().flatMap(context=>context.pages()).entries())if(await page.getByTestId('live-browser-toolbar').isVisible())await toolbarShot(page,`failure-toolbar-${index}.png`).catch(()=>{});
 } finally {
   await browser?.close();
   if(beforeStates)try {

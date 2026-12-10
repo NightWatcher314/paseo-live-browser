@@ -36,7 +36,7 @@ test('setup-runtime installs the shipped lockfile with npm ci and install script
     : '#!/bin/sh\necho "$@"\nexit 17\n', { mode: 0o700 });
   const runtime = path.join(root, 'runtime');
   const result = spawnSync(process.execPath, ['scripts/setup-runtime.mjs'], {
-    env: { ...process.env, PATH: root + path.delimiter + process.env.PATH, PASEO_SERVER_BROWSER_RUNTIME: runtime },
+    env: { ...process.env, PATH: root + path.delimiter + process.env.PATH, PASEO_LIVE_BROWSER_RUNTIME: runtime },
     encoding: 'utf8',
   });
   assert.match(result.stdout, /^ci --ignore-scripts --no-audit --no-fund\r?$/m, result.stderr);

@@ -106,7 +106,7 @@ export class BrowserAgentDirectory {
     const read=async()=>{
       const agents:PaseoAgent[]=[];let cursor:string|undefined;
       do{
-        const page=await paseo.agents.list({filter:{labels:{'server-browser.workspace':workspaceId},includeArchived:true},page:{limit:200,...(cursor?{cursor}:{})},signal:controller.signal,timeout:2500});
+        const page=await paseo.agents.list({filter:{labels:{'live-browser.workspace':workspaceId},includeArchived:true},page:{limit:200,...(cursor?{cursor}:{})},signal:controller.signal,timeout:2500});
         if(controller.signal.aborted)throw new Error(t('serverError.agentStateTimeout'));
         agents.push(...page.entries.map(item=>item.agent));
         if(!page.pageInfo?.hasMore)return agents;
@@ -158,7 +158,7 @@ export class BrowserAgentService {
   private async createOnce(paseo:Paseo,workspaceId:string,profileId?:string):Promise<AgentResult>{
     const workspace=await requireBrowserWorkspace(paseo,workspaceId);
     await this.manager.start(workspaceId);
-    const label='server-browser.workspace';
+    const label='live-browser.workspace';
     // A failed or incomplete lookup stops here: reconnecting must not silently create a duplicate Agent.
     const existing=await this.directory.list(paseo,workspaceId,true),saved=await this.manager.getAgentId(workspaceId);
     // Unloaded (`closed`) Agents are reused too: the daemon loads them when opened. The linked one first, else the latest.
@@ -186,7 +186,7 @@ export class BrowserAgentService {
         ...(profile?.thinkingOptionId?{thinkingOptionId:profile.thinkingOptionId}:{}),
         ...(profile?.featureValues?{featureValues:profile.featureValues}:{}),
         systemPrompt:[t('serverAgent.systemPrompt'),t('serverAgent.responseLanguage',{language:currentLanguage()})].join('\n'),
-        mcpServers:{server_browser:{type:'stdio',command:process.execPath,args:[this.manager.bridgePath,this.manager.metadataPath(workspaceId)],...(process.versions.electron?{env:{ELECTRON_RUN_AS_NODE:"1"}}:{}),alwaysLoad:true}},
+        mcpServers:{live_browser:{type:'stdio',command:process.execPath,args:[this.manager.bridgePath,this.manager.metadataPath(workspaceId)],...(process.versions.electron?{env:{ELECTRON_RUN_AS_NODE:"1"}}:{}),alwaysLoad:true}},
       },
       title:t('serverAgent.sharedTitle'),autoArchive:false,labels:{[label]:workspaceId},
     });

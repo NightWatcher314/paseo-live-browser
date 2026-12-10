@@ -1,7 +1,7 @@
 // Prepares the host runtime the plugin loads at run time. Run it yourself on the daemon host; Paseo never runs it.
 //   node scripts/setup-runtime.mjs           install the locked runtime packages into the runtime directory, then check it
 //   node scripts/setup-runtime.mjs --check   only check what is already there
-// The runtime directory is $PASEO_SERVER_BROWSER_RUNTIME, by default ~/.local/share/paseo-server-browser.
+// The runtime directory is $PASEO_LIVE_BROWSER_RUNTIME, by default ~/.local/share/paseo-live-browser.
 // runtime-deps/package.json and runtime-deps/package-lock.json are copied there and installed with `npm ci`, so every host
 // gets the same dependency tree. Packages come from the npm registry configured on this host, with install scripts disabled.
 // Chromium itself is not downloaded.
@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const runtime=process.env.PASEO_SERVER_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-server-browser');
+const runtime=process.env.PASEO_LIVE_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-live-browser');
 const locked=path.join(path.dirname(fileURLToPath(import.meta.url)),'..','runtime-deps');
 const {dependencies}=JSON.parse(await readFile(path.join(locked,'package.json'),'utf8'));
 console.log(`Runtime directory: ${runtime}`);
@@ -61,9 +61,9 @@ async function findSystemChrome(){
  return null;
 }
 async function findChromium(){
- const configured=process.env.PASEO_SERVER_BROWSER_EXECUTABLE;
- if(configured)return await exists(configured)?`${configured} (PASEO_SERVER_BROWSER_EXECUTABLE)`:null;
- const engine=process.env.PASEO_SERVER_BROWSER_ENGINE;
+ const configured=process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
+ if(configured)return await exists(configured)?`${configured} (PASEO_LIVE_BROWSER_EXECUTABLE)`:null;
+ const engine=process.env.PASEO_LIVE_BROWSER_ENGINE;
  if(engine==='system-chrome'){
   const chrome=await findSystemChrome();
   if(chrome)return chrome;
@@ -101,7 +101,7 @@ else if(systemChrome)console.log(`Chromium: ${systemChrome}`);
 else{
  console.log('Chromium: not found. Install Playwright\'s headless shell for this runtime, for example');
  console.log(`  node ${path.join(runtime,'node_modules/playwright/cli.js')} install chromium-headless-shell`);
- console.log('or set PASEO_SERVER_BROWSER_EXECUTABLE to an existing Chromium or Chrome.');
+ console.log('or set PASEO_LIVE_BROWSER_EXECUTABLE to an existing Chromium or Chrome.');
  process.exitCode=1;
 }
 if(systemChrome)console.log(`System Chrome: ${systemChrome} (default --headless=new engine in Runtime settings)`);

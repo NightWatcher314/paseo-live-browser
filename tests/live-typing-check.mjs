@@ -31,7 +31,7 @@ const site = createServer((_request, response) => {
 });
 await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
 const formUrl = `http://127.0.0.1:${site.address().port}/typing`;
-const daemon = new DaemonClient({ url: daemonUrl, clientId: 'server-browser-typing-check', clientType: 'cli' });
+const daemon = new DaemonClient({ url: daemonUrl, clientId: 'live-browser-typing-check', clientType: 'cli' });
 const rpc = (method, input) => invokeBrowserRpc(daemon, method, input);
 let browser;
 const sockets = [];
@@ -67,23 +67,23 @@ try {
   const page = await context.newPage();
   page.on('pageerror', error => report.errors.push(error.message));
   await page.goto(baseUrl);
-  const entry = page.getByRole('button', { name: '服务器浏览器', exact: true });
+  const entry = page.getByRole('button', { name: 'Live Browser', exact: true });
   await until(async () => await entry.isVisible() || await page.getByRole('button', { name: '打开菜单', exact: true }).isVisible(), 'the Paseo web UI loaded', 60_000);
   if (!await entry.isVisible()) await page.getByRole('button', { name: '打开菜单', exact: true }).click();
   await entry.click();
-  await page.getByTestId('server-browser-shell').waitFor();
-  const tab = page.getByTestId(`server-browser-agent-tab-${WORKSPACE}`);
-  await until(async () => await tab.isVisible() || await page.getByTestId('server-browser-workspace-add').isVisible(), 'the browser screen loaded');
+  await page.getByTestId('live-browser-shell').waitFor();
+  const tab = page.getByTestId(`live-browser-agent-tab-${WORKSPACE}`);
+  await until(async () => await tab.isVisible() || await page.getByTestId('live-browser-workspace-add').isVisible(), 'the browser screen loaded');
   if (await tab.isVisible()) await tab.click();
-  else { await page.getByTestId('server-browser-workspace-add').click(); await page.getByTestId(`server-browser-workspace-${WORKSPACE}`).click(); }
-  await until(async () => (await page.getByTestId('server-browser-address').inputValue()) === formUrl, 'the panel shows the form');
-  await page.getByTestId('server-browser-image').waitFor();
+  else { await page.getByTestId('live-browser-workspace-add').click(); await page.getByTestId(`live-browser-workspace-${WORKSPACE}`).click(); }
+  await until(async () => (await page.getByTestId('live-browser-address').inputValue()) === formUrl, 'the panel shows the form');
+  await page.getByTestId('live-browser-image').waitFor();
   await pause(800);
 
-  const image = await page.getByTestId('server-browser-image').boundingBox();
+  const image = await page.getByTestId('live-browser-image').boundingBox();
   await page.mouse.click(image.x + 40, image.y + 30);
   await until(async () => (await evaluate('document.activeElement && document.activeElement.id')) === 'q', 'the click focused the page field');
-  await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'server-browser-ime', 'keyboard focus is on the picture');
+  await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'live-browser-ime', 'keyboard focus is on the picture');
   record('a click on the picture focuses the page field and keeps keyboard focus on the picture');
 
   for (const [label, text, delay] of [['burst', 'abcdef', 0], ['60ms', 'ghijkl', 60], ['200ms', 'mnopq', 200]]) {
@@ -93,7 +93,7 @@ try {
     await page.keyboard.press('Enter');
     const submitted = await until(async () => await evaluate('window.submitted'), `the form submitted after typing ${label}`);
     assert.equal(submitted, text, `${label}: every key arrived before Enter`);
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'server-browser-ime', `${label}: focus survived the new pictures`);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'live-browser-ime', `${label}: focus survived the new pictures`);
     assert.equal(await page.getByRole('alert').count(), 0, `${label}: no error banner`);
     record(`typing ${text.length} keys (${label}) and Enter reaches the page and submits the form`, { submitted });
   }
@@ -106,14 +106,14 @@ try {
   const loaded = Date.now();
   await until(async () => (await evaluate('location.search')) === '?q=next' || (await evaluate('location.href')).endsWith('/typing?'), 'the form loaded a new document');
   // Before the fix the screenshot in flight at the commit never returned: 10 s of 「正在获取画面…」, then an error.
-  await until(async () => (await page.getByTestId('server-browser-image').count()) > 0 && (await page.getByTestId('server-browser-address').inputValue()).includes('/typing?') && !(await page.getByTestId('server-browser-stage').innerText()).includes('正在获取画面'), 'a picture of the new document', 3000);
+  await until(async () => (await page.getByTestId('live-browser-image').count()) > 0 && (await page.getByTestId('live-browser-address').inputValue()).includes('/typing?') && !(await page.getByTestId('live-browser-stage').innerText()).includes('正在获取画面'), 'a picture of the new document', 3000);
   record('an Enter that loads a new document is followed by its picture', { ms: Date.now() - loaded });
   await until(async () => (await evaluate("document.readyState")) === 'complete' && await evaluate("!!document.getElementById('q')"), 'the form is back');
   await until(async () => { await page.mouse.click(image.x + 40, image.y + 30); await pause(400); return (await evaluate('document.activeElement && document.activeElement.id')) === 'q'; }, 'the click focused the page field again');
   await evaluate("(document.getElementById('q').value='',window.submitted=undefined,true)");
   const cdp = await context.newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'nihao', selectionStart: 5, selectionEnd: 5 });
-  await until(async () => (await page.getByTestId('server-browser-composing').textContent())?.includes('nihao'), 'the badge shows the composition');
+  await until(async () => (await page.getByTestId('live-browser-composing').textContent())?.includes('nihao'), 'the badge shows the composition');
   await page.screenshot({ path: path.join(output, 'typing-ime-composing.png') }); report.screenshots.push('typing-ime-composing.png');
   await pause(300);
   assert.equal(await evaluate("document.getElementById('q').value"), '', 'nothing is sent while the input method composes');
@@ -134,16 +134,16 @@ try {
     await until(async () => (await page.getByRole('alert').count()) === 0, `${label}: no earlier note`);
     await pause(600);
     await until(async () => { await page.mouse.click(image.x + 40, image.y + 30); await pause(400); return (await current('document.activeElement && document.activeElement.id')) === 'q'; }, `${label}: the field is focused`);
-    await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'server-browser-ime', `${label}: keyboard focus on the picture`);
+    await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'live-browser-ime', `${label}: keyboard focus on the picture`);
     await current("(document.getElementById('q').value='',window.submitted=undefined,true)");
     await cdp.send('Input.imeSetComposition', { text: 'mima', selectionStart: 4, selectionEnd: 4 });
-    await until(async () => (await page.getByTestId('server-browser-composing').textContent())?.includes('mima'), `${label}: composing`);
+    await until(async () => (await page.getByTestId('live-browser-composing').textContent())?.includes('mima'), `${label}: composing`);
     await change();
     await page.getByRole('alert').filter({ hasText: '输入法里还没确认的文字没有发送' }).waitFor({ timeout: 10_000 });
-    assert.equal(await page.getByTestId('server-browser-composing').count(), 0, `${label}: the badge is gone`);
-    assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'server-browser-ime', `${label}: the slot is released`);
+    assert.equal(await page.getByTestId('live-browser-composing').count(), 0, `${label}: the badge is gone`);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'live-browser-ime', `${label}: the slot is released`);
     // Whatever the input method commits now goes nowhere, not into the new page (even once it is on screen) nor the old one.
-    await page.getByTestId('server-browser-image').waitFor();
+    await page.getByTestId('live-browser-image').waitFor();
     await pause(800);
     await cdp.send('Input.insertText', { text: '秘密' });
     await pause(1200);
@@ -152,7 +152,7 @@ try {
     assert.equal(await current("document.getElementById('q') ? document.getElementById('q').value : ''"), '', `${label}: the old page got nothing`);
     // A press on the new picture takes the slot back: a new composition there goes to the page now on screen.
     await until(async () => { await page.mouse.click(image.x + 40, image.y + 30); await pause(400); return (await now('document.activeElement && document.activeElement.id')) === 'q'; }, `${label}: the new field is focused`);
-    await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'server-browser-ime', `${label}: the slot is back`);
+    await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'live-browser-ime', `${label}: the slot is back`);
     await cdp.send('Input.imeSetComposition', { text: 'xin', selectionStart: 3, selectionEnd: 3 });
     await cdp.send('Input.insertText', { text: '新' });
     assert.equal(await until(async () => await now("document.getElementById('q').value"), `${label}: the new composition arrived`), '新');

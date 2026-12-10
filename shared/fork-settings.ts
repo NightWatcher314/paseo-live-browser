@@ -48,7 +48,7 @@ export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
 };
 
 export const runtimeSettings = defineSettings({
-  id: 'server-browser-runtime',
+  id: 'live-browser-runtime',
   scope: 'host',
   version: 1,
   schema: runtimeSettingsSchema,

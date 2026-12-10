@@ -82,7 +82,7 @@ export type ClientWithWorkspaceTabs = PluginClientContext & {
 };
 
 export function isBrowserPanelId(panelId: string | null | undefined): boolean {
-  return panelId === 'server-browser' || Boolean(panelId && panelId.endsWith('/server-browser'));
+  return panelId === 'live-browser' || Boolean(panelId && panelId.endsWith('/live-browser'));
 }
 
 export function hasOpenBrowserTab(layout: WorkspaceLayoutHandle): boolean {
@@ -109,7 +109,7 @@ export function openWorkspaceBrowserPanel(
   if (typeof client.workspaceLayout === 'function') {
     try {
       client.workspaceLayout(workspaceId).open(
-        { panelId: 'server-browser', ...(params ? { params } : {}) },
+        { panelId: 'live-browser', ...(params ? { params } : {}) },
         {
           placement: location === 'explorer' ? { type: 'explorer' } : { type: 'focused' },
           intent: options.intent ?? 'reveal',
@@ -121,14 +121,14 @@ export function openWorkspaceBrowserPanel(
     }
   }
   if (typeof client.openPanel === 'function') {
-    client.openPanel('server-browser', {
+    client.openPanel('live-browser', {
       workspaceId,
       ...(location === 'explorer' ? { location: 'explorer' } : {}),
       ...(params ? { params } : {}),
     });
     return;
   }
-  options.fallbackOpenPanel?.('server-browser');
+  options.fallbackOpenPanel?.('live-browser');
 }
 
 /**
@@ -255,7 +255,7 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
     watchForSweep(workspaceId);
     if (stopped || buttons.has(workspaceId) || typeof client.addHeaderButton !== 'function') return;
     buttons.set(workspaceId, client.addHeaderButton({
-      id: 'server-browser',
+      id: 'live-browser',
       workspaceId,
       button: buildButton(workspaceId),
     }));

@@ -39,7 +39,7 @@ function PortRow({ theme, port, isNew, disabled, showWorkspace, onOpen }: { them
   const [fresh] = useState(isNew);
   const where = showWorkspace ? workspaceName(port) : null;
   return <Enter active={fresh}>
-    <Pressable testID={`server-browser-port-${port.port}`} accessibilityRole="button" accessibilityLabel={openLabel(port)} accessibilityState={{ disabled: !open }} disabled={!open} {...aria({ disabled: !open })} onPress={() => onOpen(port)}
+    <Pressable testID={`live-browser-port-${port.port}`} accessibilityRole="button" accessibilityLabel={openLabel(port)} accessibilityState={{ disabled: !open }} disabled={!open} {...aria({ disabled: !open })} onPress={() => onOpen(port)}
       style={(press) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.xs + 2, borderRadius: radius.md,
         backgroundColor: open && ((press as Interaction).hovered || press.pressed) ? colors.surface1 : look.stopped ? withAlpha(hue(theme, 'amber'), 0.06) : 'transparent' })}>
       <PortPill theme={theme} port={port} fresh={fresh} />
@@ -88,7 +88,7 @@ export function AgentPortSection({ theme, view, divider = false, quietWhenEmpty 
   const isNew = (port: BrowserAgentPort) => known.current !== null && !known.current.has(portKey(port));
   const row = (port: BrowserAgentPort, showWorkspace: boolean) => <PortRow key={portKey(port)} theme={theme} port={port} isNew={isNew(port)} disabled={view.disabled} showWorkspace={showWorkspace} onOpen={view.onOpen} />;
   const stoppedElsewhere = data.others.some((port) => portLook(port).stopped);
-  return <View testID="server-browser-agent-ports" style={{ gap: space.xxs, ...(divider ? { paddingTop: space.sm, marginTop: space.xs, borderTopWidth: hairline, borderTopColor: colors.border } : {}) }}>
+  return <View testID="live-browser-agent-ports" style={{ gap: space.xxs, ...(divider ? { paddingTop: space.sm, marginTop: space.xs, borderTopWidth: hairline, borderTopColor: colors.border } : {}) }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, paddingHorizontal: space.md, paddingVertical: space.xs }}>
       <Icon name="PlugZap" size={13} color={hue(theme, 'violet')} />
       <Text style={{ color: hue(theme, 'violet', 'text'), fontSize: fontSize.meta, fontWeight: '600' }}>{t('agentPorts.title')}</Text>
@@ -97,7 +97,7 @@ export function AgentPortSection({ theme, view, divider = false, quietWhenEmpty 
     </View>
     {data.items.length ? data.items.map((port) => row(port, false))
       : <View style={{ paddingHorizontal: space.md, paddingVertical: space.sm }}><MetaLine theme={theme} numberOfLines={3} parts={[t('agentPorts.empty')]} /></View>}
-    {data.others.length ? <Pressable testID="server-browser-ports-others" accessibilityRole="button" accessibilityLabel={showOthers ? t('agentPorts.hideOthers') : t('agentPorts.showOthers', { count: data.others.length })}
+    {data.others.length ? <Pressable testID="live-browser-ports-others" accessibilityRole="button" accessibilityLabel={showOthers ? t('agentPorts.hideOthers') : t('agentPorts.showOthers', { count: data.others.length })}
       accessibilityState={{ expanded: showOthers }} {...aria({ expanded: showOthers })} onPress={() => setShowOthers((value) => !value)}
       style={(press) => ({ flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, minHeight: 40, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: (press as Interaction).hovered || press.pressed ? colors.surface1 : 'transparent' })}>
       <Icon name={showOthers ? 'ChevronDown' : 'ChevronRight'} size={14} color={colors.foregroundMuted} />

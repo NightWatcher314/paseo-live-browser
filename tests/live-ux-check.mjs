@@ -13,7 +13,7 @@ const protectedPageTitle = testValue('BROWSER_TEST_LINKED_PAGE_TITLE');
 const chromium = testChromium();
 const output = path.resolve('artifacts/ux-v04');
 const report = { version:'0.4', startedAt:new Date().toISOString(), checks:[], layouts:[], screenshots:[], errors:[], protectedPage:{}, limits:['Mobile coverage uses Chromium touch Web contexts; physical iOS/Android soft-keyboard behavior is not measured.'] };
-const daemon = new DaemonClient({url:daemonUrl,clientId:'server-browser-ux-v04-acceptance',clientType:'cli'});
+const daemon = new DaemonClient({url:daemonUrl,clientId:'live-browser-ux-v04-acceptance',clientType:'cli'});
 const rpc = (method,input) => invokeBrowserRpc(daemon,method,input);
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const selected = new WeakMap();
@@ -63,7 +63,7 @@ async function installWriteGuard(page) {
 
 /** Tools open in host sheets (the ··· menu, 画面, 阅读 …) and typing happens in a tray under the page. */
 async function closeDrawer(page) {
-  const tray=page.getByTestId('server-browser-input-close');
+  const tray=page.getByTestId('live-browser-input-close');
   if(await tray.isVisible())await tray.click();
   const dialog=page.getByRole('dialog').first();
   if(!await dialog.isVisible().catch(()=>false))return;
@@ -79,19 +79,19 @@ async function selectWorkspace(page,id) {
   const name=options.workspaces.find(workspace=>workspace.id===id)?.title;
   assert(name,'Expected existing workspace is visible to the plugin');
   // Desktop switches in the tab strip; phones (and unopened workspaces) go through the overview.
-  const tab=page.getByTestId(`server-browser-agent-tab-${id}`);
+  const tab=page.getByTestId(`live-browser-agent-tab-${id}`);
   if(await tab.isVisible())await tab.click();
   else {
-    await page.getByTestId('server-browser-workspace-picker').click();
-    const card=page.getByTestId(`server-browser-overview-card-${id}`);
-    await waitFor(async()=>await card.isVisible() || await page.getByTestId('server-browser-overview').isVisible(),'Browser overview did not open');
+    await page.getByTestId('live-browser-workspace-picker').click();
+    const card=page.getByTestId(`live-browser-overview-card-${id}`);
+    await waitFor(async()=>await card.isVisible() || await page.getByTestId('live-browser-overview').isVisible(),'Browser overview did not open');
     if(await card.isVisible())await card.click();
-    else { await page.getByTestId('server-browser-workspace-add').click(); await page.getByTestId(`server-browser-workspace-${id}`).click(); }
+    else { await page.getByTestId('live-browser-workspace-add').click(); await page.getByTestId(`live-browser-workspace-${id}`).click(); }
   }
   await waitFor(async()=> {
-    const tab=page.getByTestId(`server-browser-agent-tab-${id}`);
+    const tab=page.getByTestId(`live-browser-agent-tab-${id}`);
     if(await tab.count())return await tab.getAttribute('aria-selected')==='true'&&(await tab.getAttribute('aria-label')||'').includes(name);
-    return (await page.getByTestId('server-browser-workspace-picker').getAttribute('aria-label')||'').includes(name);
+    return (await page.getByTestId('live-browser-workspace-picker').getAttribute('aria-label')||'').includes(name);
   },'Selected workspace identity did not update');
   selected.set(page,id);
 }
@@ -99,14 +99,14 @@ async function selectWorkspace(page,id) {
 async function openSurface(page) {
   await installWriteGuard(page);
   await page.goto(baseUrl);
-  const entry=page.getByRole('button',{name:'服务器浏览器',exact:true});
+  const entry=page.getByRole('button',{name:'Live Browser',exact:true});
   const menu=page.getByRole('button',{name:'Open menu',exact:true});
   await waitFor(async()=>await entry.isVisible() || await menu.isVisible(),'Paseo navigation did not finish loading',30_000);
   if(!await entry.isVisible())await menu.click();
   await entry.click({timeout:30_000});
-  await page.getByTestId('server-browser-shell').waitFor({timeout:30_000});
+  await page.getByTestId('live-browser-shell').waitFor({timeout:30_000});
   await selectWorkspace(page,DEMO);
-  await page.getByTestId('server-browser-image').waitFor({timeout:30_000});
+  await page.getByTestId('live-browser-image').waitFor({timeout:30_000});
 }
 
 async function connectDemoOracle() {
@@ -139,8 +139,8 @@ async function connectDemoOracle() {
 
 async function screenshot(page,name) {
   assert.equal(selected.get(page),DEMO,'Full screenshots are restricted to the local demo workspace');
-  const tab=page.getByTestId(`server-browser-agent-tab-${DEMO}`);
-  const identity=await tab.count()?await tab.getAttribute('aria-label'):await page.getByTestId('server-browser-workspace-picker').getAttribute('aria-label');
+  const tab=page.getByTestId(`live-browser-agent-tab-${DEMO}`);
+  const identity=await tab.count()?await tab.getAttribute('aria-label'):await page.getByTestId('live-browser-workspace-picker').getAttribute('aria-label');
   assert(identity?.includes(demoTitle),'The selected browser must remain the dedicated demo');
   await page.screenshot({path:path.join(output,name),fullPage:false});
   report.screenshots.push(name);
@@ -151,14 +151,14 @@ async function layoutMetrics(page,label) {
   const values=await page.evaluate(()=>{
     const element=id=>document.querySelector(`[data-testid="${id}"]`);
     const box=node=>{const r=node.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};};
-    const shell=element('server-browser-shell'),screen=element('server-browser-screen'),toolbar=element('server-browser-toolbar'),stage=element('server-browser-stage'),image=element('server-browser-image');
+    const shell=element('live-browser-shell'),screen=element('live-browser-screen'),toolbar=element('live-browser-toolbar'),stage=element('live-browser-stage'),image=element('live-browser-image');
     const ancestors=[];
     for(let node=stage.parentElement;node && shell.contains(node);node=node.parentElement) {
       const style=getComputedStyle(node);
       if(['auto','scroll'].includes(style.overflowY) && node.scrollHeight>node.clientHeight+2)ancestors.push({testID:node.dataset.testid||'',height:node.clientHeight,scrollHeight:node.scrollHeight});
     }
-    const identity=element('server-browser-identity-workspace')||document.querySelector('[data-testid^="server-browser-agent-tab-"][aria-selected="true"] [dir="auto"]')||document.querySelector('[data-testid^="server-browser-agent-tab-"][aria-selected="true"]');
-    return{viewport:{width:innerWidth,height:innerHeight},shell:box(shell),screen:box(screen),toolbar:box(toolbar),stage:box(stage),image:box(image),keyboardButton:box(element('server-browser-keyboard')),address:box(element('server-browser-address')),outerScrollContainers:ancestors,documentWidth:document.documentElement.scrollWidth,shellScrollHeight:shell.scrollHeight,shellClientHeight:shell.clientHeight,textColor:getComputedStyle(identity).color};
+    const identity=element('live-browser-identity-workspace')||document.querySelector('[data-testid^="live-browser-agent-tab-"][aria-selected="true"] [dir="auto"]')||document.querySelector('[data-testid^="live-browser-agent-tab-"][aria-selected="true"]');
+    return{viewport:{width:innerWidth,height:innerHeight},shell:box(shell),screen:box(screen),toolbar:box(toolbar),stage:box(stage),image:box(image),keyboardButton:box(element('live-browser-keyboard')),address:box(element('live-browser-address')),outerScrollContainers:ancestors,documentWidth:document.documentElement.scrollWidth,shellScrollHeight:shell.scrollHeight,shellClientHeight:shell.clientHeight,textColor:getComputedStyle(identity).color};
   });
   values.label=label;
   values.stageShare=values.stage.height/values.shell.height;
@@ -182,9 +182,9 @@ async function layoutMetrics(page,label) {
 
 async function matchWindow(page,label) {
   await closeDrawer(page);
-  const stage=await page.getByTestId('server-browser-stage').boundingBox();
+  const stage=await page.getByTestId('live-browser-stage').boundingBox();
   const expected={width:Math.max(320,Math.min(2560,Math.floor(stage.width))),height:Math.max(320,Math.min(1600,Math.floor(stage.height)))};
-  await page.getByTestId('server-browser-menu').click();
+  await page.getByTestId('live-browser-menu').click();
   await page.getByRole('button',{name:'匹配窗口',exact:true}).click();
   await closeDrawer(page);
   const matched=await waitFor(async()=>{
@@ -202,10 +202,10 @@ async function matchWindow(page,label) {
 }
 
 async function ready(page) {
-  await page.getByTestId('server-browser-image').waitFor({state:'visible'});
-  await waitFor(async()=>await page.getByTestId('server-browser-menu').isEnabled(),'Toolbar remains busy');
+  await page.getByTestId('live-browser-image').waitFor({state:'visible'});
+  await waitFor(async()=>await page.getByTestId('live-browser-menu').isEnabled(),'Toolbar remains busy');
   if(oracle)await waitFor(async()=>{
-    const frame=await page.getByTestId('server-browser-image').boundingBox();
+    const frame=await page.getByTestId('live-browser-image').boundingBox();
     const remote=await oracle.read('({width:innerWidth,height:innerHeight})');
     return frame && Math.abs(frame.width/frame.height-remote.width/remote.height)<0.015;
   },'Viewer has not received the current server viewport');
@@ -219,28 +219,28 @@ async function clickWebsite(page,selector,touch=false) {
     point=await oracle.read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,width:innerWidth,height:innerHeight}})()`);
     assert(point,`Demo selector ${selector} exists`);
     if(point.y>=10 && point.y<point.height-10)break;
-    await page.getByTestId('server-browser-frame').hover();
+    await page.getByTestId('live-browser-frame').hover();
     await page.mouse.wheel(0,point.y<10?-350:350);
     await pause(200);
   }
   assert(point.y>=0 && point.y<point.height,`Demo selector ${selector} is visible in the server viewport`);
-  const image=await page.getByTestId('server-browser-image').boundingBox();
-  const frame=await page.getByTestId('server-browser-frame').boundingBox();
+  const image=await page.getByTestId('live-browser-image').boundingBox();
+  const frame=await page.getByTestId('live-browser-frame').boundingBox();
   assert(image && frame);
   const position={x:image.x-frame.x+point.x/point.width*image.width,y:image.y-frame.y+point.y/point.height*image.height};
-  if(touch)await page.getByTestId('server-browser-frame').tap({position});else await page.getByTestId('server-browser-frame').click({position});
+  if(touch)await page.getByTestId('live-browser-frame').tap({position});else await page.getByTestId('live-browser-frame').click({position});
   await pause(120);
 }
 
 async function openMore(page) {
   await closeDrawer(page);
-  await page.getByTestId('server-browser-menu').click();
+  await page.getByTestId('live-browser-menu').click();
   await page.getByRole('dialog').first().waitFor();
 }
 
 async function selectManual(page) {
   await closeDrawer(page);
-  const manual=page.getByTestId('server-browser-manual');
+  const manual=page.getByTestId('live-browser-manual');
   if(await manual.getAttribute('aria-selected')!=='true')await manual.click();
   await waitFor(async()=> (await rpc('browser.state',{workspaceId:DEMO})).mode==='manual','Manual mode did not reach demo browser');
 }
@@ -255,15 +255,15 @@ async function resetDemo(page) {
 
 async function testLetterbox(page) {
   await closeDrawer(page);
-  const frame=await page.getByTestId('server-browser-frame').boundingBox();
-  const image=await page.getByTestId('server-browser-image').boundingBox();
+  const frame=await page.getByTestId('live-browser-frame').boundingBox();
+  const image=await page.getByTestId('live-browser-image').boundingBox();
   assert(frame && image);
   const top=image.y-frame.y,left=image.x-frame.x;
   const point=top>3?{x:frame.width/2,y:top/2}:left>3?{x:left/2,y:frame.height/2}:null;
   assert(point,'This test viewport must have a visible letterbox region');
   const before=await page.evaluate(()=>globalThis.__uxWrites.length);
   const beforePage=await oracle.read('({count:document.querySelector("#count").textContent,focus:document.activeElement?.id,scroll:scrollY})');
-  await page.getByTestId('server-browser-frame').click({position:point});
+  await page.getByTestId('live-browser-frame').click({position:point});
   await pause(400);
   assert.equal(await page.evaluate(()=>globalThis.__uxWrites.length),before,'Letterbox click sends no browser action');
   assert.deepEqual(await oracle.read('({count:document.querySelector("#count").textContent,focus:document.activeElement?.id,scroll:scrollY})'),beforePage);
@@ -272,19 +272,19 @@ async function testLetterbox(page) {
 
 async function testInputTray(page,touch=false) {
   await clickWebsite(page,'#visitor',touch);
-  await page.getByTestId('server-browser-keyboard').click();
-  const input=page.getByTestId('server-browser-input');
+  await page.getByTestId('live-browser-keyboard').click();
+  const input=page.getByTestId('live-browser-input');
   await input.waitFor();
   const box=await input.boundingBox();
   assert(box && box.y>=0 && box.y+box.height<=page.viewportSize().height+1,'Text input must be reachable without scrolling down the page');
   await input.fill('中文同屏验收');
-  await page.getByTestId('server-browser-send').click();
+  await page.getByTestId('live-browser-send').click();
   await waitFor(async()=>await oracle.read('document.querySelector("#visitor").value')==='中文同屏验收','Chinese input did not reach demo');
-  await page.getByTestId('server-browser-key-Backspace').click();
+  await page.getByTestId('live-browser-key-Backspace').click();
   await waitFor(async()=>await oracle.read('document.querySelector("#visitor").value')==='中文同屏验','Backspace did not reach the focused server field');
-  await page.getByTestId('server-browser-key-Tab').click();
+  await page.getByTestId('live-browser-key-Tab').click();
   await waitFor(async()=>await oracle.read('document.activeElement?.id')==='greet','Tab did not move focus on the server page');
-  await page.getByTestId('server-browser-key-Enter').click();
+  await page.getByTestId('live-browser-key-Enter').click();
   await waitFor(async()=> (await oracle.read('document.querySelector("#greeting").textContent')).includes('中文同屏验'),'Enter did not activate the focused server button');
   await closeDrawer(page);
   record(`${touch?'Mobile':'Desktop'} input tray sends Chinese text, Backspace, Tab and Enter`,{inputTop:box.y,inputBottom:box.y+box.height});
@@ -292,7 +292,7 @@ async function testInputTray(page,touch=false) {
 
 async function touchDrag(page,context) {
   await closeDrawer(page);
-  const frame=await page.getByTestId('server-browser-image').boundingBox();
+  const frame=await page.getByTestId('live-browser-image').boundingBox();
   const start={x:Math.round(frame.x+frame.width*0.65),y:Math.round(frame.y+frame.height*0.75)};
   const distance=Math.min(150,frame.height*0.5);
   const cdp=await context.newCDPSession(page);
@@ -367,8 +367,8 @@ try {
   for(const [feature,label] of [['diagnostics','页面诊断'],['reading','阅读页面']]) {
     await openMore(desktop);
     await desktop.getByRole('button',{name:label,exact:true}).click();
-    await desktop.getByTestId(`server-browser-${feature}-run`).click();
-    await desktop.getByTestId(`server-browser-${feature}-result`).waitFor();
+    await desktop.getByTestId(`live-browser-${feature}-run`).click();
+    await desktop.getByTestId(`live-browser-${feature}-result`).waitFor();
     await closeDrawer(desktop);
     record(`${feature} remains reachable through the ··· menu`);
   }
@@ -415,7 +415,7 @@ try {
   const light=report.layouts.find(item=>item.label.includes('-light')).textColor;
   assert.notEqual(dark,light,'Theme changes must propagate to visible identity text');
   record('Dark and light themes change readable toolbar text colors',{dark,light});
-  await desktop.getByTestId('server-browser-frame').hover();
+  await desktop.getByTestId('live-browser-frame').hover();
   const wheelBefore=await oracle.read('scrollY');
   await desktop.mouse.wheel(0,-400);
   await waitFor(async()=>await oracle.read('scrollY')<wheelBefore,'Desktop wheel did not reach the server page');
