@@ -25,7 +25,8 @@ const violet = ([red, green, blue]: number[]) => blue > red && red > green, ambe
 async function open(page: Page, query = "") {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(`/${query}`);
+  // Assertions use the Chinese catalog and fixtures.
+  await page.goto(query ? `/${query}&lang=zh-CN` : '/?lang=zh-CN');
   return errors;
 }
 async function selectBrowser(page: Page, workspaceId: string) {
@@ -262,10 +263,10 @@ test("empty, offline and lost-frame states offer one clear next step", async ({ 
   const before = (await calls(page)).filter(call => call.name === "browser.options").length;
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect.poll(async () => (await calls(page)).filter(call => call.name === "browser.options").length).toBeGreaterThan(before);
-  await page.goto("/?scenario=frame-error");
+  await page.goto("/?scenario=frame-error&lang=zh-CN");
   await expect(page.getByText("画面连接中断", { exact: true })).toBeVisible();
   await expect(page.getByTestId("live-browser-frame-retry")).toBeVisible();
-  await page.goto("/?scenario=empty");
+  await page.goto("/?scenario=empty&lang=zh-CN");
   await expect(page.getByTestId("live-browser-start")).toBeVisible();
   await page.getByTestId("live-browser-workspace-picker").click();
   await expect(page.getByText("还没有 Live Browser", { exact: true })).toBeVisible();
@@ -651,7 +652,7 @@ test("in Agent mode ports are shown but do not open; a host that cannot list por
   const quiet = await page.context().newPage();
   const errors: string[] = [];
   quiet.on("pageerror", error => errors.push(error.message));
-  await quiet.goto("/?scenario=noports"); await selectBrowser(quiet, "ws-demo");
+  await quiet.goto("/?scenario=noports&lang=zh-CN"); await selectBrowser(quiet, "ws-demo");
   await openMenuItem(quiet, "服务与端口");
   const services = quiet.getByRole("dialog", { name: "服务与端口" });
   await expect(services.getByTestId("live-browser-service-web")).toBeVisible();

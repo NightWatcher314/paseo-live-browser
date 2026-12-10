@@ -1,24 +1,27 @@
 # Live Browser
 
-Live Browser 在 Paseo daemon 所在的机器上运行 Chromium，在你的手机和电脑上显示同一个实时页面。浏览器 Agent 通过自己的工具在上面操作；一个开关显示当前由谁控制，你接管之后，Agent 只能看到截图和页面文字。
+Live Browser 在 Paseo daemon 所在的机器上为每个工作区运行一个无头 Chrome / Chromium，把实时页面推到 Paseo 桌面端、网页端、iOS 和 Android。Claude Code、Codex 等工作区 Agent 通过 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管。一个 Agent / 手动开关显示当前由谁控制，你接管之后，Agent 只能看到截图和页面文字。
 
-每个工作区有自己的浏览器和 Profile；登录状态彼此独立，重启后仍然保留。界面支持英文、简体中文和用户自定义的语言。
+每个工作区有自己的浏览器。默认情况下各浏览器共用一个主机级登录 Profile，在一个工作区登录过的网站其他工作区也能用；也可以改用隔离或命名的 Profile。界面支持英文、简体中文和用户自定义的语言。
 
 ## 新增功能
 
-- 所有工作区浏览器及其状态的总览。
-- 浏览器视图，带标签页、地址栏、输入栏、设备预设、阅读页面、页面诊断和操作记录；入口有侧栏、工作区面板、命令中心和 `/live-browser`。
+- 通过 Paseo 自己的连接推送实时画面（CDP screencast，WebP 编码，回退 JPEG），带标签页、地址栏、输入栏、设备预设、阅读页面、页面诊断和操作记录。
+- 可放在工作区标签、右侧栏（Explorer）、命令中心、`/live-browser [网址]`，另有所有工作区浏览器的总览。
+- 自动挂载：交互式工作区 Agent 都会获得 `live_browser`，但只有第一次调用浏览器工具时才启动浏览器，也只有这时才打开工作区标签。浏览器已停止的旧标签在 Paseo 加载时自动关闭。
+- 在画面上点击或滚动即从 Agent 手里接管；Agent 模式下，导航会先询问，只有所确认的页面仍在时才执行。
+- Playwright MCP 之外的 Agent 工具：`browser_batch`（一次最多 30 步）、精简快照（`interactiveOnly`、`filter`）、`browser_read_page`、`browser_diagnostics`、`browser_profile`（切换、fork 或隔离登录 Profile）和 `browser_downloads`（把下载文件拷进工作区）。
 - 直接在页面上打字，包括使用输入法；发往某个页面、而该页面随后已经变化的输入会被丢弃，从不补发。网页对话框由面板或 Agent 应答。
-- Agent 模式下，导航会先询问，然后切到手动，只有所确认的页面仍在时才执行。
 - 点一下就在新标签页打开工作区服务，或你的某个 Agent 开的端口；Agent 停止后仍被占用的端口显示为琥珀色。
+- 新标签页打开可配置的主页（默认 Google，清空则为空白页）。
 - 归档工作区会停止它的浏览器，并保留它的 Profile；已经不在的工作区留下的浏览器可以停止或删除。
 
 ## 准备工作
 
-插件要求 daemon 主机为 Linux、Paseo 为 0.11.1 或更高版本，且自身从不安装软件。主机需要准备一次：
+插件要求 daemon 主机为 Linux、Paseo 为 0.11.1 或更高版本；工作区标签和自动挂载 Agent 用到较新的插件接口（在 Paseo 0.20 上测试）。插件自身从不安装软件。主机需要准备一次：
 
 - 在插件目录中运行 `node scripts/setup-runtime.mjs`（`paseo plugin ls --json` 会显示这个目录）。它用 `npm ci` 把锁定版本的 `runtime-deps/` 依赖树（Playwright MCP 0.0.82、Readability、jsdom、Turndown）安装到 `~/.local/share/paseo-live-browser` 或 `PASEO_LIVE_BROWSER_RUNTIME` 指定的目录，并禁用安装脚本。
-- 准备 Chromium：Playwright 缓存中的 `chromium-headless-shell`，或 `PASEO_LIVE_BROWSER_EXECUTABLE` 指定的可执行文件。
+- 准备浏览器：默认使用系统 Chrome（可在「设置 → 插件 → Live Browser → 运行与 Agent」中改为 Playwright 完整版 Chromium 或 `chromium-headless-shell`），或用 `PASEO_LIVE_BROWSER_EXECUTABLE` 指定可执行文件。
 - 运行时目录中可选的 `lib/` 和 `fonts.conf` 用来补充缺少的库和字体；中文网页需要中文字体。
 
 ## 语言
@@ -27,7 +30,7 @@ Live Browser 在 Paseo daemon 所在的机器上运行 Chromium，在你的手�
 
 ## 浏览器 Agent
 
-连接浏览器 Agent 时，会用你选择的 Agent Profile 创建一个 Agent，为它配置一个 MCP 服务器 `live_browser`，并发送一条简短的准备消息；已关闭的浏览器 Agent 会被复用。
+开启「自动挂载到工作区主 Agent」（默认开启）时，每个交互式工作区 Agent 打开时都会获得 `live_browser` MCP 服务器；子 Agent 只在开启「同时挂载到子 Agent」时获得。Agent 调用浏览器工具之前，bridge 自己应答 MCP 的探测和列表请求，不会启动浏览器。另外，「⋯ → 连接浏览器 Agent」会用你选择的 Agent Profile 创建一个专用 Agent 并发送一条简短的准备消息；已关闭的浏览器 Agent 会被复用。
 
 `live_browser` 是经插件 bridge 转接的 Playwright MCP，这个 bridge：
 
@@ -46,7 +49,10 @@ Agent 读到的内容，包括每个打开的标签页的完整地址，都会�
 - `profile/`：Cookie、登录状态、历史和缓存。
 - `state.json`：用于恢复的模式、尺寸、设置和标签页地址；地址不含账号密码、片段，也不含名字看起来是一次性的参数（启发式判断）。
 - `session.json`：连接信息，以及只对这个浏览器有效、每次启动都更换的令牌；崩溃后留下的旧文件会被忽略并删除。
+- `downloads/`：浏览器下载的文件，只在 Agent 要求时拷进工作区。
 - `artifacts/`：Agent 工具保存的文件；Agent 会话连接期间，还有每个标签页的控制台输出（`console-*.log`），也可能有网页下载的文件。以上文件超过 48 小时或超出 256 MB 时都会删除。
+
+工作区目录之外，`shared-state.json` 和 `.profiles/` 保存共享登录 Profile 和命名 Profile（Cookie、本地存储、IndexedDB），用 AES-GCM 加密，密钥在 `.profiles/.key` 或 `PASEO_LIVE_BROWSER_PROFILE_KEY`；设 `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT=0` 可关闭加密。
 
 其他下载存放在临时的 `playwright-artifacts-*` 目录中，浏览器停止时删除。操作记录在内存中保留 12 次操作，不含输入的文字和查询参数。
 

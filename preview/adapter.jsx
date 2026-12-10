@@ -2,7 +2,7 @@
 import * as Lucide from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { rpc, scenario } from "./fixtures.js";
+import { L, rpc, scenario } from "./fixtures.js";
 
 export { FlatList, ScrollView, TextInput };
 globalThis.__missingIcons = new Set();
@@ -32,12 +32,12 @@ export function Modal({ title, open, onOpenChange, children }) {
   const { colors } = globalThis.__previewTheme;
   const sheet = compact();
   return <View style={{ position: "fixed", inset: 0, zIndex: 50, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: sheet ? "flex-end" : "center", padding: sheet ? 0 : 24 }}>
-    <Pressable accessibilityLabel="关闭弹层背景" onPress={() => onOpenChange(false)} style={{ position: "absolute", inset: 0 }} />
+    <Pressable accessibilityLabel={L("Close sheet backdrop", "关闭弹层背景")} onPress={() => onOpenChange(false)} style={{ position: "absolute", inset: 0 }} />
     <View role="dialog" aria-label={title} style={[{ width: "100%", maxHeight: "85%", overflow: "hidden" }, sheet ? { backgroundColor: colors.surface0, borderTopLeftRadius: 16, borderTopRightRadius: 16 } : { maxWidth: 520, backgroundColor: colors.surface1, borderRadius: 12, borderWidth: 1, borderColor: colors.surface2 }]}>
       {sheet ? <View style={{ alignSelf: "center", width: 36, height: 4, borderRadius: 2, marginTop: 8, backgroundColor: colors.surface2 }} /> : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: colors.surface2 }}>
         <Text style={{ flex: 1, color: colors.foreground, fontSize: 14, fontWeight: "500" }}>{title}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => onOpenChange(false)} style={{ padding: 8, margin: -8, borderRadius: 8 }}><Icon name="X" size={16} color={colors.foregroundMuted} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={L("Close", "关闭")} onPress={() => onOpenChange(false)} style={{ padding: 8, margin: -8, borderRadius: 8 }}><Icon name="X" size={16} color={colors.foregroundMuted} /></Pressable>
       </View>
       {children}
     </View>

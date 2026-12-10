@@ -1,21 +1,28 @@
 {
   "id": "live-browser",
   "name": "Live Browser",
-  "description": "A Chromium browser on the daemon host, shared by your phone, your computer and a dedicated browser agent, with explicit handover and one-tap access to ports your agents open. English, Simplified Chinese and user-defined languages.",
+  "description": "Shared live Chromium browser for Paseo agents: Claude Code, Codex and other agents drive a real browser on the daemon host while you watch and take over from desktop or phone.",
   "icon": "assets/icon.png",
   "media": [
+    "assets/hero.png",
     "assets/screenshot-overview.png",
     "assets/screenshot-browser.png",
     "assets/screenshot-phone-overview.png",
-    "assets/screenshot-phone-manual.webp"
+    "assets/screenshot-phone-manual.png"
   ],
   "requirements": {
     "paseo": ">=0.11.1"
   },
   "translations": {
     "zh-CN": {
-      "name": "Live Browser",
-      "description": "在 daemon 主机上运行的 Chromium 浏览器，由手机、电脑和专用的浏览器 Agent 共用，控制权明确交接，Agent 打开的端口一点即开。支持英文、简体中文和用户自定义语言。"
+      "description": "给 Paseo Agent 用的共享实时浏览器：Claude Code、Codex 等 Agent 在 daemon 主机上操作真实的 Chromium，你在电脑或手机上实时观看、随时接管。",
+      "media": [
+        "assets/zh-CN/hero.png",
+        "assets/zh-CN/screenshot-overview.png",
+        "assets/zh-CN/screenshot-browser.png",
+        "assets/zh-CN/screenshot-phone-overview.png",
+        "assets/zh-CN/screenshot-phone-manual.png"
+      ]
     }
   }
 }

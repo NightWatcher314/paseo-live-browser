@@ -1,7 +1,7 @@
 {
   "name": "live-browser",
   "private": true,
-  "version": "0.13.5",
+  "version": "1.0.0",
   "scripts": {
     "build:chunks": "node scripts/build-client-chunks.mjs",
     "typecheck": "tsc --noEmit",
@@ -32,6 +32,26 @@
     "lucide-react": "1.47.0",
     "tsx": "^4.23.13"
   },
-  "description": "Live Browser: a Chromium browser on the Paseo daemon host, shared by your devices and a browser Agent",
-  "license": "MIT"
+  "description": "Live Browser: a shared, live Chromium browser for Paseo AI agents (Claude Code, Codex) on the daemon host, with handover between agent and human",
+  "license": "MIT",
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "browser",
+    "chromium",
+    "headless-chrome",
+    "playwright",
+    "playwright-mcp",
+    "mcp",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "browser-automation",
+    "remote-browser"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NightWatcher314/paseo-live-browser.git"
+  },
+  "homepage": "https://github.com/NightWatcher314/paseo-live-browser#readme"
 }

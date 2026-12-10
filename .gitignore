@@ -22,3 +22,6 @@ artifacts/
 node_modules/
 test-results/
 playwright-report/
+preview/dist/
+*.log
+.DS_Store

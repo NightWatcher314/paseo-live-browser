@@ -1,6 +1,9 @@
-Server Browser
-Copyright (c) 2026 Server Browser contributors
+Live Browser
+Copyright (c) 2026 Live Browser contributors
 Licensed under the MIT License (see LICENSE).
+
+Live Browser is a fork of Server Browser from https://github.com/zhjiang22/paseo-plugins
+Copyright (c) 2026 Server Browser contributors, used under the MIT License.
 
 Third-party code
 ----------------

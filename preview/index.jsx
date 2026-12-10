@@ -7,10 +7,15 @@ import { Icon, ToastHost } from "./adapter.jsx";
 import { paseoDark, paseoLight } from "./themes.js";
 
 import { bindTranslator, createTranslator } from '../shared/i18n';
+import en from '../shared/locales/en.json';
+import kitEn from '../shared/locales/kit/en.json';
 import zh from '../shared/locales/zh-CN.json';
 import kitZh from '../shared/locales/kit/zh-CN.json';
+import { lang } from "./fixtures.js";
 
-bindTranslator(createTranslator('zh-CN', [zh, kitZh]));
+// English by default; `?lang=zh-CN` renders the Chinese catalog and fixture data.
+bindTranslator(lang === "zh-CN" ? createTranslator("zh-CN", [zh, kitZh]) : createTranslator("en", [en, kitEn]));
+document.documentElement.lang = lang;
 
 const params = new URLSearchParams(location.search);
 // `?os=android` takes the Android branches decided while rendering (the swipe shield around the picture) in this browser.
@@ -25,7 +30,7 @@ document.body.style.background = theme.colors.surface0;
 globalThis.__navigation = [];
 const navigation = { openAgent: input => globalThis.__navigation.push({ kind: "agent", ...input }), openWorkspace: input => globalThis.__navigation.push({ kind: "workspace", ...input }), ...(compact || params.get("electron") === "0" ? {} : { openBrowser: input => globalThis.__navigation.push({ kind: "browser", ...input }) }) };
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-const props = { theme, host: { id: "fixture-host", label: "测试主机" }, layout: { compact, platform: "web" }, navigation };
+const props = { theme, host: { id: "fixture-host", label: lang === "zh-CN" ? "测试主机" : "Test host" }, layout: { compact, platform: "web" }, navigation };
 
 /** Host chrome stand-in: the surface title bar the real app draws above every plugin surface. */
 function HostTitle() {

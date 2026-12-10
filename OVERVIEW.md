@@ -1,24 +1,27 @@
 # Live Browser
 
-Live Browser runs Chromium on the Paseo daemon's machine and shows the same live page on your phone and computer. A browser Agent works on it through its own tools; a switch shows who is in control, and after you take over the Agent only sees screenshots and page text.
+Live Browser runs a headless Chrome or Chromium for each workspace on the Paseo daemon's machine and streams the live page to Paseo on desktop, web, iOS and Android. Workspace agents such as Claude Code and Codex operate it through the `live_browser` MCP server; you watch every step and take over with one tap. An Agent / Manual switch shows who is in control, and after you take over the agent only sees screenshots and page text.
 
-Each workspace has its own browser and profile; logins stay separate and survive restarts. The interface supports English, Simplified Chinese and user-defined languages.
+Each workspace has its own browser. By default the browsers share one host-level login profile, so a site you log in to once works in every workspace; isolated and named profiles are available. The interface supports English, Simplified Chinese and user-defined languages.
 
 ## What it adds
 
-- An overview of all workspace browsers and their states.
-- A browser view with tabs, address bar, typing tray, device presets, reader, diagnostics and activity list, in the sidebar, workspace panels, the Command Center and `/live-browser`.
-- Typing straight onto the page, input methods included; input meant for a page that has since changed is dropped, never replayed. The panel or the Agent answers web dialogs.
-- In Agent mode, navigating asks first, switches to manual and acts only if the confirmed page is still there.
+- A live view streamed over Paseo's own connection (CDP screencast in WebP, JPEG fallback), with tabs, address bar, typing tray, device presets, reader, diagnostics and activity list.
+- Placement in a workspace tab, the right sidebar (Explorer), the Command Center, `/live-browser [url]`, and an overview of every workspace browser.
+- Automatic attachment: interactive workspace agents get `live_browser`, but the browser starts only on the first browser tool call, and only then does the workspace tab open. Leftover tabs whose browser has stopped are closed when Paseo loads.
+- Clicking or scrolling the page takes over from the agent; in Agent mode, navigating asks first and acts only if the confirmed page is still there.
+- Agent tools beyond Playwright MCP: `browser_batch` (up to 30 steps per call), compact snapshots (`interactiveOnly`, `filter`), `browser_read_page`, `browser_diagnostics`, `browser_profile` (switch, fork or isolate the login profile) and `browser_downloads` (copy downloads into the workspace).
+- Typing straight onto the page, input methods included; input meant for a page that has since changed is dropped, never replayed. The panel or the agent answers web dialogs.
 - One tap opens a workspace service, or a port one of your agents opened, in a new tab; a port held after its agent stopped shows amber.
+- New tabs open a configurable homepage (Google by default, blank if cleared).
 - Archiving a workspace stops its browser and keeps its profile; leftovers of missing workspaces can be stopped or deleted.
 
 ## Setup
 
-The plugin needs a Linux daemon host and Paseo 0.11.1 or later, and never installs software itself. Prepare the host once:
+The plugin needs a Linux daemon host and Paseo 0.11.1 or later; workspace tabs and automatic agent attachment use newer plugin APIs (tested on Paseo 0.20). It never installs software itself. Prepare the host once:
 
 - Run `node scripts/setup-runtime.mjs` in the plugin folder (`paseo plugin ls --json` shows it). It installs the locked `runtime-deps/` tree (Playwright MCP 0.0.82, Readability, jsdom, Turndown) into `~/.local/share/paseo-live-browser` or `PASEO_LIVE_BROWSER_RUNTIME` with `npm ci`, install scripts disabled.
-- Provide Chromium: Playwright's cached `chromium-headless-shell`, or a binary in `PASEO_LIVE_BROWSER_EXECUTABLE`.
+- Provide a browser: system Chrome is used by default (Settings → Plugins → Live Browser → Runtime & agents can switch to Playwright's full Chromium or `chromium-headless-shell`), or set a binary in `PASEO_LIVE_BROWSER_EXECUTABLE`.
 - The runtime's optional `lib/` and `fonts.conf` supply missing libraries and fonts; Chinese pages need Chinese fonts.
 
 ## Languages
@@ -27,7 +30,7 @@ English and Simplified Chinese are built in. The device language is used unless 
 
 ## Browser Agent
 
-Connecting creates one Agent with your chosen profile and one MCP server, `live_browser`, and sends a short setup message; a closed browser Agent is reused.
+With **Attach to workspace main agents** on (the default), every interactive workspace agent gets the `live_browser` MCP server when it opens; subagents get it only if **Also attach to subagents** is on. Until the agent calls a browser tool, the bridge answers MCP discovery and listing itself and no browser starts. Separately, **⋯ → Connect browser Agent** creates a dedicated Agent with your chosen profile and sends a short setup message; a closed browser Agent is reused.
 
 `live_browser` is Playwright MCP behind the plugin's bridge, which:
 
@@ -46,7 +49,10 @@ Each workspace keeps its data in `~/.local/share/paseo-live-browser/visual/<work
 - `profile/`: cookies, logins, history and cache.
 - `state.json`: mode, size, settings and tab addresses for restoring, without credentials, fragments or parameters whose names look one-time (a heuristic).
 - `session.json`: connection details and a per-start token for this browser only; a crash leftover is ignored and removed.
+- `downloads/`: files the browser downloaded, copied into the workspace only when an agent asks.
 - `artifacts/`: files Agent tools save and, while an Agent session is attached, every tab's console output (`console-*.log`) and possibly page downloads, all deleted after 48 hours or beyond 256 MB.
+
+Beside the workspace folders, `shared-state.json` and `.profiles/` hold the shared login profile and named profiles (cookies, local storage, IndexedDB), encrypted with AES-GCM using a key in `.profiles/.key` or `PASEO_LIVE_BROWSER_PROFILE_KEY`; `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT=0` turns encryption off.
 
 Other downloads go to a temporary `playwright-artifacts-*` folder, deleted when the browser stops. The activity list keeps 12 actions in memory, without typed text or queries.
 

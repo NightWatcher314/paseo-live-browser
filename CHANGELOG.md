@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 - 2026-12-11
+
+Server Browser 改名为 **Live Browser**，作为独立插件发布（插件 ID `live-browser`，仓库 `NightWatcher314/paseo-live-browser`）。
+
+- 插件 ID `server-browser` → `live-browser`，Agent 用的 MCP 服务器 `server_browser` → `live_browser`，斜杠命令 `/live-browser`，设置 ID `live-browser-runtime`。
+- 环境变量前缀 `PASEO_SERVER_BROWSER_*` → `PASEO_LIVE_BROWSER_*`；默认运行时目录 `~/.local/share/paseo-server-browser` → `~/.local/share/paseo-live-browser`。从旧插件迁移时，把旧目录整体改名即可沿用运行时、Profile 和登录状态。
+- 新图标、英文和简体中文截图、英文 README 与中文 README（`README.zh-CN.md`）。
+
+以下是改名前在 fork 中的改动：
 
 - 补全 #12：Claude Code 启动 MCP 时会先发 `server/discover` 探测，旧规则没覆盖到，仍会启动浏览器、打开标签。现在桥在浏览器未运行时，除 `tools/call` 外的所有请求都在本地应答（未知方法返回 -32601），只有工具调用才会启动浏览器。
 - 客户端加载插件时，对随工作区布局恢复回来的浏览器标签各查一次：对应浏览器没在运行就关掉。这样以前 Agent 启动顺带打开的标签、浏览器停掉后留下的标签都会被清理。本次手动打开或由 Agent 自动打开的标签不受影响。
