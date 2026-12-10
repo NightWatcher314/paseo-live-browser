@@ -500,7 +500,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     pacingRef.current = { ...pacingRef.current, unchanged: 0 };
     setBusy(label); setBusyKind(action.kind === 'takeover' ? 'takeover' : action.kind === 'mode' ? action.mode : 'other'); setError(null);
     const lightTakeover = action.kind === 'takeover' && (action.then.kind === 'click' || action.then.kind === 'scroll');
-    const invalidates = !lightTakeover && ['navigate', 'back', 'forward', 'reload', 'demo', 'stop', 'newTab', 'openPort', 'tab', 'closeTab', 'viewport', 'devicePreset', 'restart', 'fitWidth', 'takeover'].includes(action.kind);
+    const invalidates = !lightTakeover && ['navigate', 'back', 'forward', 'reload', 'home', 'stop', 'newTab', 'openPort', 'tab', 'closeTab', 'viewport', 'devicePreset', 'restart', 'fitWidth', 'takeover'].includes(action.kind);
     const addressed = action.kind === 'navigate' || (action.kind === 'takeover' && action.then.kind === 'navigate');
     if (invalidates) { clearFrame(); setReading(null); setPageChecks(null); }
     try {
@@ -938,7 +938,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   menu.push({ key: 'resources', label: t("browserUi.resourcesAndRecovery"), icon: 'HardDrive', tone: 'gray', onPress: () => setSheet('resources') });
   if (onOpenLanguage) menu.push({ key: 'language', label: t("browserUi.language"), icon: 'Languages', onPress: () => { setSheet(null); onOpenLanguage(); } });
   if (takenOver) {
-    menu.push({ key: 'demo', label: t("browserUi.openDemoPage"), icon: 'FlaskConical', disabled: !manual, onPress: () => { void perform({ kind: 'demo' }, t("browserUi.openingTheDemoPage")); } });
+    menu.push({ key: 'home', label: t("browserUi.openHomePage"), icon: 'House', disabled: !manual, onPress: () => { void perform({ kind: 'home' }, t("browserUi.openingTheHomePage")); } });
     if (activeTab) menu.push({ key: 'close-tab', label: t("browserUi.closeCurrentTab"), icon: 'X', disabled: !manual || activeTab.pinned, hint: activeTab.pinned ? t("browserUi.pinnedUnpinItInTabsFirst") : undefined, onPress: () => { void perform({ kind: 'closeTab', tabId: activeTab.id }, t("browserUi.closingTheTab")); } });
     menu.push({ key: 'stop', label: t("browserUi.closeBrowser"), icon: 'Power', tone: 'danger', disabled: !manual, onPress: () => setSheet('stop') });
   }

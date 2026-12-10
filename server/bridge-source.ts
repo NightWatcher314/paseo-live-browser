@@ -261,6 +261,13 @@ const extraTools=[
  {name:'browser_downloads',description:'List files downloaded by the shared browser in this workspace, copy a completed download into the workspace directory, or clear old downloads.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','copy_to_workspace','clear'],default:'list'},filename:{type:'string',maxLength:255,description:'Filename from list to copy into the workspace.'},destRelativePath:{type:'string',maxLength:512,description:'Optional destination path relative to the workspace root (defaults to downloads/<filename>).'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
  {name:'browser_batch',description:'Execute an ordered sequence of shared-browser steps in one tool call while re-validating lease and manual takeover before every step. Stops immediately on takeover or error (unless stopOnError is false). Set finalSnapshot: true to capture a browser_snapshot at the end.',inputSchema:{type:'object',properties:{steps:{type:'array',minItems:1,maxItems:30,items:{type:'object',properties:{tool:{type:'string',enum:[...batchAllowedTools]},arguments:{type:'object'},delayMs:{type:'integer',minimum:0,maximum:10000}},required:['tool'],additionalProperties:false}},stopOnError:{type:'boolean',default:true},finalSnapshot:{type:'boolean',default:false}},required:['steps'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
 ];
+const lazyIdleResults={
+ 'tools/list':()=>({tools:staticToolCatalog()}),
+ 'resources/list':()=>({resources:[]}),
+ 'resources/templates/list':()=>({resourceTemplates:[]}),
+ 'prompts/list':()=>({prompts:[]}),
+ 'ping':()=>({}),
+};
 function staticToolCatalog(){
  const base=[
   {name:'browser_navigate',description:'Navigate the shared browser tab to an HTTP(S) URL.',inputSchema:{type:'object',properties:{url:{type:'string'}},required:['url']}},
@@ -425,10 +432,12 @@ async function handle(message){
    initialized=true;
    if(lazyMode&&!child)return;
   }
-  if(lazyMode&&message.method==='tools/list'&&!child){
+  // MCP clients list tools, resources and prompts (and ping) when an Agent starts. Only a tool call is real browser use, so
+  // while the browser is not running these are answered here instead of starting it (and opening the workspace tab).
+  if(lazyMode&&!child&&Object.hasOwn(lazyIdleResults,message.method)){
    let running=false;
    try{await readMetadata();running=true;}catch{}
-   if(!running){send({jsonrpc:'2.0',id:message.id,result:{tools:staticToolCatalog()}});return;}
+   if(!running){if(message.id!==undefined)send({jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()});return;}
   }
   await ensureChild();
   if(message.id!==undefined){const result=await callChild(message.method,message.params,budgets.mcpCallMs);send({jsonrpc:'2.0',id:message.id,result:message.method==='tools/list'?toolCatalog(result):result});}

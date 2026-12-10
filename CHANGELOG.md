@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 工作区浏览器标签只在 Agent 真正调用浏览器工具时出现：Agent 启动时 MCP 客户端发来的 `resources/list`、`prompts/list`、`resources/templates/list`、`ping` 在浏览器未运行时由桥直接应答，不再启动浏览器、也不再触发自动打开标签。以前每个新 Agent 都会因此给所在工作区开一个浏览器和标签。
+- 去掉内置演示页：首次启动、新建标签、关闭最后一个标签、Agent 新开标签和恢复旧的演示标签都打开设置里的主页（默认 Google），主页留空时打开空白页；**⋯** 菜单里的「打开演示页」改为「打开主页」。只停留在主页的浏览器在 daemon 重启后不再自动恢复。
 - daemon 环境设了 `http_proxy` 且 `no_proxy` 不含 `127.0.0.1` 时（尤其加上 `NODE_USE_ENV_PROXY=1`），启动浏览器报 `connectOverCDP: The property 'Host in options.headers' must match the request authority`：daemon 改为直接用 `DevToolsActivePort` 里的 WebSocket 地址连接 Chromium，不再经代理请求 `/json/version`。
 - 地址栏输入不带协议的本地地址（`127.0.0.1:5173`、`localhost:3000`、`*.localhost`、IP 地址）时补 `http://`，不再补 `https://` 导致 `ERR_SSL_PROTOCOL_ERROR`；其他域名仍补 `https://`。
 - 地址栏有时停在旧地址：输入框获得焦点或留有未提交的输入时错过一次地址变化，之后就一直不再同步。现在地址栏空闲时总是显示当前页面地址，失焦时也会同步；未提交的输入保留到页面跳转为止。

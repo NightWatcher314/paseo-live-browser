@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { BrowserActivity } from '../shared/browser';
 
 const actions:Record<string,MessageId>={
- navigate:'activity.navigate',back:'activity.back',forward:'activity.forward',reload:'activity.reload',demo:'activity.demo',
+ navigate:'activity.navigate',back:'activity.back',forward:'activity.forward',reload:'activity.reload',home:'activity.home',
  stop:'activity.stop',restart:'activity.restart',newTab:'activity.newTab',tab:'activity.tab',closeTab:'activity.closeTab',pin:'activity.pin',
  click:'activity.click',scroll:'activity.scroll',text:'activity.text',key:'activity.key',mode:'activity.mode',viewport:'activity.viewport',devicePreset:'activity.devicePreset',handleDialog:'activity.handleDialog',fitWidth:'activity.fitWidth',
  browser_navigate:'activity.navigate',browser_navigate_back:'activity.back',browser_navigate_forward:'activity.forward',

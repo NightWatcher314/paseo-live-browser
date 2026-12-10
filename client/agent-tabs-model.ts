@@ -63,7 +63,7 @@ function makeTab(workspace: BrowserWorkspace, item?: BrowserOverviewItem): Brows
   const agent = item?.agent && item.agent.id === session?.agentId && session.workspaceId === workspace.id ? item.agent : null;
   const kind = agent ? 'agent' : session?.agentId ? 'unavailable' : 'manual';
   // i18n-ignore: legacy persisted demo-page marker.
-  const isDemoPage = !session?.url || session.url === 'about:blank' || session.url === '本地体验页' || session.title === t("demo.title");
+  const isDemoPage = !session?.url || session.url === 'about:blank' || session.url === '本地体验页';
   const pageTitle = session?.status === 'running' && !isDemoPage ? safeLabel(session.title, '') : '';
   const title = agent ? safeLabel(agent.title, t("agentTabs.browserAgent")) : kind === 'unavailable' ? t("agentTabs.agentUnavailable") : pageTitle || t("agentTabs.manualBrowsing");
   const busy = session?.agentBusy || session?.activity?.some((activity) => activity.source === 'agent' && activity.status === 'running');

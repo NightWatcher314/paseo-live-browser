@@ -12,7 +12,6 @@ import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, Brows
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
 import { resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
-import { demoHtml, demoRefreshScript } from './demo';
 import { maintainArtifacts } from './artifacts';
 import { readPageContent } from './reading';
 import { BrowserActivityLog, type ActivityPage } from './activity';
@@ -77,6 +76,7 @@ type LiveSession={
  persistTimer?:ReturnType<typeof setTimeout>;profileSyncTimer?:ReturnType<typeof setTimeout>;profileName?:string;forkedFrom:string|null;visitedHosts:Set<string>;profileOrigins:Map<string,Array<{name:string;value:string}>>;artifactTask?:Promise<void>;artifactBytes:number;artifactCount:number;cleanedArtifacts:number;
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
+const BLANK_PAGE='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title></title>';
 export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
@@ -144,7 +144,7 @@ export class BrowserManager{
   for(const listener of [...this.agentActivityListeners]){try{listener(event);}catch{}}
  }
  constructor(options:BrowserManagerOptions={}){
-  this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});void this.refreshDemoText(session);}});
+  this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
   this.dataRoot=options.dataRoot??(process.env.PASEO_SERVER_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
   this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');this.profilesDir=path.join(this.dataRoot,'.profiles');
@@ -159,7 +159,7 @@ export class BrowserManager{
   if(config.profileMode)this.profileMode=config.profileMode;
   if(config.homeUrl!==undefined)this.homeUrl=config.homeUrl;
  }
- /** Load the configured homepage (default Google in production) or fall back to the offline interactive demo page. */
+ /** Load the configured homepage (default Google); with no usable homepage the tab stays blank. */
  private async loadNewTabPage(session:LiveSession,page:Page,id:string):Promise<void>{
   const state=session.pageState.get(id);
   const rawHome=resolveHomeUrl(this.homeUrl);
@@ -175,18 +175,16 @@ export class BrowserManager{
     session.lastFailure=safeFailure(error);
    }
   }
-  if(page.url()!=='about:blank')await page.goto('about:blank').catch(()=>{});
-  await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});
+  await page.goto('about:blank').catch(()=>{});
+  // The viewport tag keeps a blank tab at device width under mobile emulation, as a real homepage would be.
+  await page.setContent(BLANK_PAGE,{waitUntil:'domcontentloaded'}).catch(()=>{});
   if(state)state.demo=true;
  }
- async prepareBridge():Promise<void>{await this.ensureGate();}
- /** A language change updates plugin-owned demo labels in place, leaving website and user content alone. */
- private async refreshDemoText(session:LiveSession):Promise<void>{
-  for(const [id,page] of session.pages){
-   if(!session.pageState.get(id)?.demo||page.isClosed())continue;
-   try{if(await withTimeout(page.evaluate<boolean>(demoRefreshScript()),this.budgets.diagnosticsScriptMs,()=>false)){const info=session.pageState.get(id);if(info)info.title=t('demo.title');this.invalidateView(session);}}catch{}
-  }
+ private isHomeUrl(raw:string):boolean{
+  const home=resolveHomeUrl(this.homeUrl);if(!home)return false;
+  try{const a=new URL(home),b=new URL(raw);return a.origin===b.origin&&a.pathname===b.pathname;}catch{return false;}
  }
+ async prepareBridge():Promise<void>{await this.ensureGate();}
  /** Called with the daemon's workspace descriptor whenever the panel or a restore confirms a workspace. */
  setWorkspaceDirectory(workspaceId:string,directory:string,label?:string|null):void{
   safeId(workspaceId);
@@ -488,13 +486,13 @@ export class BrowserManager{
    if(input.url!==undefined&&typeof input.url!=='string')throw new Error(t('navigation.invalidAddress'));
    const url=input.url!==undefined?normalizeNavigationUrl(input.url):null;
    if(session.pages.size>=session.settings.maxTabs)throw new Error(t('serverError.maxTabs',{count:session.settings.maxTabs}));
-   const page=await session.context!.newPage();session.activeId=await this.trackPage(session,page);lease.activityTargetId=session.activeId;if(url)await page.goto(url,{waitUntil:'domcontentloaded',timeout:this.budgets.tabNavigationMs});else await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});
+   const page=await session.context!.newPage();session.activeId=await this.trackPage(session,page);lease.activityTargetId=session.activeId;if(url)await page.goto(url,{waitUntil:'domcontentloaded',timeout:this.budgets.tabNavigationMs});else await this.loadNewTabPage(session,page,session.activeId);
   }else if(input.action==='select'||input.action==='close'){
    const tabId=input.tabId??(input.action==='close'?lease.targetId:null);
    if(!tabId)throw new Error(t('serverError.tabIdRequired'));const page=this.requirePage(session,tabId);
    lease.activityTargetId=tabId;
    if(input.action==='select'){session.activeId=tabId;await page.bringToFront();}
-   else{if(session.pageState.get(tabId)?.pinned)throw new Error(t('serverError.pinnedPanel'));await page.close();if(!session.pages.size){const created=await session.context!.newPage();session.activeId=await this.trackPage(session,created);await created.setContent(demoHtml(),{waitUntil:'domcontentloaded'});}}
+   else{if(session.pageState.get(tabId)?.pinned)throw new Error(t('serverError.pinnedPanel'));await page.close();if(!session.pages.size){const created=await session.context!.newPage();session.activeId=await this.trackPage(session,created);await this.loadNewTabPage(session,created,session.activeId);}}
   }else if(input.action!=='list')throw new Error(t('serverError.unsupportedTabAction'));
   if(lease.activityTargetId&&session.pages.has(lease.activityTargetId))session.activity.update(lease.activityId,this.activityPage(session,lease.activityTargetId),input.action);
   session.lastFrame=undefined;session.health=null;await this.persist(session);return {tabs:await this.targets(session),session:await this.state(session.workspaceId)};
@@ -678,8 +676,7 @@ export class BrowserManager{
    for(let index=0;index<savedTabs.length;index++){
     if(stopped())return;
     const saved=savedTabs[index],page=index===0?(session.context.pages()[0]??await context.newPage()):await context.newPage();const id=await this.trackPage(session,page);const state=session.pageState.get(id)!;state.pinned=saved.pinned;
-    if(!hadSavedTabs){await this.loadNewTabPage(session,page,id);}
-    else if(saved.demo){await page.goto('about:blank');await page.setContent(demoHtml(),{waitUntil:'domcontentloaded'});state.demo=true;}
+    if(!hadSavedTabs||saved.demo){await this.loadNewTabPage(session,page,id);}
     else{const url=restorableUrl(saved.url);if(url){try{await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});}catch(error){state.requestFailure=safeFailure(error);state.url=url;session.lastFailure=state.requestFailure;}}}
     if(saved.active)activeId=id;
    }
@@ -721,8 +718,9 @@ export class BrowserManager{
     const idle=()=>!session.child&&!session.starting&&!session.recoveryTimer&&session.status!=='running';
     if(idle()&&!await this.ownedProcessId(entry.name)&&idle())await unlink(this.metadataPath(entry.name)).catch(()=>{});
     if(!session.desiredRunning||session.status==='running'||session.starting||session.recoveryTimer)continue;
-    const demoOnly=!session.savedTabs.length||session.savedTabs.every(tab=>tab.demo||!tab.url||tab.url==='about:blank');
-    if(demoOnly){session.desiredRunning=false;await this.persist(session).catch(()=>{});continue;}
+    // A browser left on nothing but the homepage has nothing to bring back: it starts again when someone uses it.
+    const homeOnly=!session.savedTabs.length||session.savedTabs.every(tab=>tab.demo||!tab.url||tab.url==='about:blank'||this.isHomeUrl(tab.url));
+    if(homeOnly){session.desiredRunning=false;await this.persist(session).catch(()=>{});continue;}
     session.recoveryAttempts=session.recoveryAttempts.filter(time=>Date.now()-time<300_000);if(session.recoveryAttempts.length>=3){session.status='error';session.error=t('runtime.recentRecoveryLimit');continue;}
     session.status='recovering';pending.push(session);
    }
@@ -1629,7 +1627,7 @@ export class BrowserManager{
     case 'back':session.health=null;await page!.goBack({waitUntil:'domcontentloaded'});break;
     case 'forward':session.health=null;await page!.goForward({waitUntil:'domcontentloaded'});break;
     case 'reload':session.health=null;await page!.reload({waitUntil:'domcontentloaded'});break;
-    case 'demo':await page!.goto('about:blank');await page!.setContent(demoHtml(),{waitUntil:'domcontentloaded'});break;
+    case 'home':await this.loadNewTabPage(session,page!,this.pageId(session,page!)??'');break;
     case 'click':{const size=await this.viewport(page!,session);assertManualTarget({tabId:originalTarget!,viewRevision:executionRevision},session);if(action.x<0||action.y<0||action.x>=size.width||action.y>=size.height)throw new Error(t('serverError.clickOutside'));await page!.mouse.click(action.x,action.y);break;}
     case 'scroll':await page!.mouse.wheel(action.deltaX,action.deltaY);break;
     case 'text':await page!.keyboard.insertText(action.text);break;

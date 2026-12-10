@@ -50,7 +50,10 @@ const text=(result:any)=>(result.content??[]).filter((item:any)=>item.type==='te
 
 test('real shared browser: frames, MCP writes, manual takeover, tab selection and recovery', {timeout:150000}, async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'paseo-visual-browser-test-'));
-  const manager=new BrowserManager({dataRoot});
+  // A local homepage: every new browser and new tab opens it.
+  const home=createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});response.end('<!doctype html><title>Home</title><main><h1>Agent homepage</h1><p>Code 482913</p></main>');});
+  await new Promise<void>(resolve=>home.listen(0,'127.0.0.1',()=>resolve()));
+  const manager=new BrowserManager({dataRoot,homeUrl:`http://127.0.0.1:${(home.address() as {port:number}).port}/`});
   let client:Awaited<ReturnType<typeof mcp>>|undefined;
   try{
     const initial=await manager.start('test-main');
@@ -118,7 +121,7 @@ test('real shared browser: frames, MCP writes, manual takeover, tab selection an
     const recovered=await client.call('browser_snapshot');assert(!recovered.isError,text(recovered));
     assert.equal((await manager.state('test-main')).status,'running');
   }finally{
-    await client?.close();await manager.close();await rm(dataRoot,{recursive:true,force:true});
+    await client?.close();await manager.close();home.closeAllConnections();await new Promise<void>(resolve=>home.close(()=>resolve()));await rm(dataRoot,{recursive:true,force:true});
   }
 });
 

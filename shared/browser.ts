@@ -49,7 +49,7 @@ export const frameRpc = defineRpc({name:'browser.frame',input:z.object({workspac
 })});
 export const actionSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('navigate'),url:z.string().min(1).max(4096)}),
-  z.object({kind:z.enum(['back','forward','reload','demo','stop','restart','cleanup','fitWidth'])}),
+  z.object({kind:z.enum(['back','forward','reload','home','stop','restart','cleanup','fitWidth'])}),
   // url: open this address in the new tab (a workspace service) instead of the start page.
   z.object({kind:z.literal('newTab'),url:z.string().min(1).max(4096).optional()}),
   // A port from the list of ports Agents opened (browser.ports): the server opens its own address for it, nothing else.

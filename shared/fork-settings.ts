@@ -13,7 +13,7 @@ export type AutoOpenTabMode = z.infer<typeof autoOpenTabSchema>;
 
 export const DEFAULT_HOME_URL = 'https://www.google.com';
 
-/** Normalize user-configured homepage / new-tab URL. Returns null to use the built-in offline demo page. */
+/** Normalize user-configured homepage / new-tab URL. Returns null to open a blank page. */
 export function resolveHomeUrl(raw: string | null | undefined): string | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed || /^(?:demo|about:blank)$/i.test(trimmed)) return null;

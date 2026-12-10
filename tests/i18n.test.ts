@@ -66,7 +66,7 @@ test('browser overview, controls and navigation errors render in English', () =>
   try {
     bindTranslator(createTranslator('en', [en, kitEn]));
     assert.equal(pageLocation(''), 'No page URL yet');
-    assert.equal(pageHost('about:blank'), 'Local demo page');
+    assert.equal(pageHost('about:blank'), 'Blank page');
     assert.equal(agentStatus(null), 'No linked agent yet');
     assert.equal(actionTitle('browser_click'), 'Click page');
     assert.equal(tabGlyph('permission')?.label, 'Needs approval');
