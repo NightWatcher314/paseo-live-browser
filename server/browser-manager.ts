@@ -1854,5 +1854,6 @@ export class BrowserManager{
   if(!(await this.listOrphans(validWorkspaceIds)).some(item=>item.workspaceId===workspaceId))return;
   await this.retireWorkspace(workspaceId);
  }
- async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);await Promise.allSettled([...this.sessions.values()].map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));if(this.gate)await new Promise<void>(resolve=>{this.gate!.close(()=>resolve());this.gate!.closeAllConnections();});this.gate=undefined;this.gateEndpoint=undefined;await unlink(this.gatePath).catch(()=>{});}
+ async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);// A session that never ran in this process has nothing to stop: writing its state would recreate a removed directory.
+  await Promise.allSettled([...this.sessions.values()].filter(session=>session.child||session.starting||session.recoveryTimer||session.status!=='idle').map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));if(this.gate)await new Promise<void>(resolve=>{this.gate!.close(()=>resolve());this.gate!.closeAllConnections();});this.gate=undefined;this.gateEndpoint=undefined;await unlink(this.gatePath).catch(()=>{});}
 }
