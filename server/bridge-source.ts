@@ -432,12 +432,18 @@ async function handle(message){
    initialized=true;
    if(lazyMode&&!child)return;
   }
-  // MCP clients list tools, resources and prompts (and ping) when an Agent starts. Only a tool call is real browser use, so
-  // while the browser is not running these are answered here instead of starting it (and opening the workspace tab).
-  if(lazyMode&&!child&&Object.hasOwn(lazyIdleResults,message.method)){
+  // MCP clients probe and list (server/discover, tools/list, resources/list, ping…) when an Agent starts. Only a tool call
+  // is real browser use, so while the browser is not running every other request is answered here instead of starting it
+  // (which would also open the workspace tab).
+  if(lazyMode&&!child){
    let running=false;
    try{await readMetadata();running=true;}catch{}
-   if(!running){if(message.id!==undefined)send({jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()});return;}
+   if(!running){
+    if(message.id!==undefined)send(Object.hasOwn(lazyIdleResults,message.method)
+     ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
+     :{jsonrpc:'2.0',id:message.id,error:{code:-32601,message:'Method not found'}});
+    return;
+   }
   }
   await ensureChild();
   if(message.id!==undefined){const result=await callChild(message.method,message.params,budgets.mcpCallMs);send({jsonrpc:'2.0',id:message.id,result:message.method==='tools/list'?toolCatalog(result):result});}

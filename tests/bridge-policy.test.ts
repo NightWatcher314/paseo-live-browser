@@ -345,3 +345,34 @@ test('the runtime\'s Playwright MCP takes the CDP address from PLAYWRIGHT_MCP_CD
   await request('tools/call',{name:'browser_tabs',arguments:{action:'list'}});
   assert.ok(hits.some(url=>url.startsWith('/json/version')),`Playwright MCP did not contact the endpoint from its environment: ${JSON.stringify(hits)}`);
 });
+
+test('a lazy bridge starts the browser only for a tool call, not for startup probes and listings', {timeout:30000}, async t=>{
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'paseo-browser-lazy-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const manager=new BrowserManager({dataRoot:path.join(root,'data')});
+  t.after(()=>manager.close());
+  await manager.prepareBridge();
+  // Stand in for the plugin's control server: record each /ensure and refuse it, so nothing really starts.
+  const hits:string[]=[];
+  const gate=createServer((request,response)=>{hits.push(request.url??'');response.writeHead(500,{'Content-Type':'application/json'});response.end('{"error":"refused in test"}');});
+  await new Promise<void>(resolve=>gate.listen(0,'127.0.0.1',()=>resolve()));
+  t.after(()=>new Promise<void>(resolve=>gate.close(()=>resolve())));
+  await mkdir(path.join(root,'gate','ws'),{recursive:true});
+  await writeFile(path.join(root,'gate','gate.json'),JSON.stringify({endpoint:`http://127.0.0.1:${(gate.address() as {port:number}).port}`,token:'test'}));
+  const bridge=spawn(process.execPath,[manager.bridgePath,path.join(root,'gate','ws','session.json'),'--lazy','--workspace','ws'],{stdio:['pipe','pipe','pipe']});
+  t.after(async()=>{if(bridge.exitCode===null&&bridge.signalCode===null){bridge.stdin.end();const timer=setTimeout(()=>bridge.kill('SIGKILL'),5000);await once(bridge,'exit');clearTimeout(timer);}});
+  let id=0;const pending=new Map<number,(value:any)=>void>();
+  createInterface({input:bridge.stdout}).on('line',line=>{const message=JSON.parse(line);pending.get(message.id)?.(message);pending.delete(message.id);});
+  const request=(method:string,params:unknown={})=>new Promise<any>(resolve=>{const next=++id;pending.set(next,resolve);bridge.stdin.write(JSON.stringify({jsonrpc:'2.0',id:next,method,params})+'\n');});
+  assert.equal((await request('server/discover')).error?.code,-32601);
+  assert((await request('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}})).result);
+  bridge.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+  assert((await request('tools/list')).result.tools.length>0);
+  assert.deepEqual((await request('resources/list')).result,{resources:[]});
+  assert.deepEqual((await request('prompts/list')).result,{prompts:[]});
+  assert.deepEqual((await request('ping')).result,{});
+  assert.deepEqual(hits,[]);
+  const call=await request('tools/call',{name:'browser_snapshot',arguments:{}});
+  assert.equal(call.result?.isError,true);
+  assert.deepEqual(hits,['/ensure']);
+});
