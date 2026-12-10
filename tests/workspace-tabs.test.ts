@@ -172,6 +172,50 @@ test('contributeWorkspaceBrowserAutomation auto-opens in background, respects ma
   assert.equal(buttons.get('ws-1')?.removed, true);
 });
 
+test('restored browser tabs are closed once when their browser is not running', async () => {
+  const tabs = new Map<string, WorkspaceLayoutTab[]>([
+    ['idle', [{ id: 'chat', panelId: 'paseo/agent' }, { id: 'stale', panelId: 'server-browser/server-browser' }]],
+    ['running', [{ id: 'live', panelId: 'server-browser/server-browser' }]],
+    ['later', []],
+  ]);
+  const listeners = new Map<string, () => void>();
+  const closed: string[] = [];
+  const asked: string[] = [];
+  const client = {
+    rpc: async (_contract: unknown, { workspaceId }: { workspaceId: string }) => {
+      asked.push(workspaceId);
+      return { status: workspaceId === 'running' ? 'running' : 'idle' };
+    },
+    workspaceLayout: (workspaceId: string) => ({
+      get: () => ({ tabs: tabs.get(workspaceId) ?? [] }),
+      subscribe: (listener: () => void) => { listeners.set(workspaceId, listener); return () => { listeners.delete(workspaceId); }; },
+      close: (tabId: string) => { closed.push(tabId); tabs.set(workspaceId, (tabs.get(workspaceId) ?? []).filter((tab) => tab.id !== tabId)); },
+      open: () => ({ tabId: 'x', paneId: null }),
+    }),
+    paseo: { workspaces: { list: async () => ({ entries: [{ id: 'idle' }, { id: 'running' }, { id: 'later' }], subscription: { subscribe: () => () => {}, release: () => {} } }) } },
+  } as unknown as ClientWithWorkspaceTabs;
+
+  const automation = contributeWorkspaceBrowserAutomation(client);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(closed, ['stale']);
+  assert.deepEqual(asked.sort(), ['idle', 'running']);
+  assert.equal(listeners.has('idle'), false, 'a checked workspace is not watched any longer');
+
+  // A layout that hydrates later is checked when its tabs arrive.
+  tabs.set('later', [{ id: 'late-stale', panelId: 'server-browser/server-browser' }]);
+  listeners.get('later')?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(closed, ['stale', 'late-stale']);
+
+  // A tab opened in this run is never swept.
+  tabs.set('idle', [{ id: 'fresh', panelId: 'server-browser/server-browser' }]);
+  automation.clearDismissal('idle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(closed, ['stale', 'late-stale']);
+  automation.dispose();
+});
+
 test('server browser.agent_activity subscription pushes events, respects autoOpenTab=off, and cleans up on abort', async () => {
   let settingsValues = {
     attachToWorkspaceAgents: true,

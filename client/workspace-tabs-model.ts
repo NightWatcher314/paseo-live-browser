@@ -1,6 +1,7 @@
 import type { PluginClientContext } from '@getpaseo/plugin/client';
 import { onTextChange } from '../shared/i18n';
 import { t } from '../shared/text';
+import { stateRpc } from '../shared/browser';
 import {
   browserActivitySubscription,
   type BrowserActivityEvent,
@@ -28,6 +29,7 @@ export type WorkspaceLayoutSnapshot = {
 export type WorkspaceLayoutHandle = {
   get(): WorkspaceLayoutSnapshot;
   subscribe(listener: () => void): () => void;
+  close?(tabId: string): void;
   open(
     target: { panelId: string; params?: Record<string, string | number | undefined> },
     options?: WorkspaceLayoutOpenOptions,
@@ -143,6 +145,9 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
   const buttons = new Map<string, HeaderButtonRegistration>();
   const dismissedGeneration = new Map<string, number>();
   const closeWatchers = new Map<string, () => void>();
+  // Workspaces whose restored tabs were already checked, or where a browser tab was opened in this run.
+  const swept = new Set<string>();
+  const sweepWatchers = new Map<string, () => void>();
   let stopped = false;
   let stopWorkspaces = () => {};
   let stopActivity: SubscriptionHandle | undefined;
@@ -167,13 +172,48 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
     closeWatchers.set(workspaceId, unsub);
   };
 
+  const markSwept = (workspaceId: string) => {
+    swept.add(workspaceId);
+    sweepWatchers.get(workspaceId)?.();
+    sweepWatchers.delete(workspaceId);
+  };
+
   const clearDismissal = (workspaceId: string) => {
+    markSwept(workspaceId);
     dismissedGeneration.delete(workspaceId);
     clearCloseWatcher(workspaceId);
   };
 
+  /**
+   * A browser tab restored with the workspace layout whose browser is not running is left over from earlier use:
+   * close it. Runs once per workspace, when its layout first has tabs.
+   */
+  const sweepWorkspace = (workspaceId: string, layout: WorkspaceLayoutHandle) => {
+    if (stopped || swept.has(workspaceId) || typeof layout.close !== 'function') return;
+    let tabs: readonly WorkspaceLayoutTab[];
+    try { tabs = layout.get().tabs; } catch { return; }
+    if (!tabs.length) return;
+    markSwept(workspaceId);
+    const browserTabs = tabs.filter((tab) => isBrowserPanelId(tab.panelId));
+    if (!browserTabs.length || typeof client.rpc !== 'function') return;
+    void client.rpc(stateRpc, { workspaceId }).then((session) => {
+      if (stopped || session.status === 'running' || session.status === 'starting' || session.status === 'recovering') return;
+      for (const tab of browserTabs) layout.close?.(tab.id);
+    }, () => {});
+  };
+
+  const watchForSweep = (workspaceId: string) => {
+    if (stopped || swept.has(workspaceId) || sweepWatchers.has(workspaceId) || typeof client.workspaceLayout !== 'function') return;
+    let layout: WorkspaceLayoutHandle;
+    try { layout = client.workspaceLayout(workspaceId); } catch { return; }
+    sweepWatchers.set(workspaceId, layout.subscribe(() => sweepWorkspace(workspaceId, layout)));
+    sweepWorkspace(workspaceId, layout);
+  };
+
   const handleAgentActivity = ({ workspaceId, generation, autoOpenTab }: BrowserActivityEvent) => {
-    if (stopped || autoOpenTab === 'off') return;
+    if (stopped) return;
+    markSwept(workspaceId);
+    if (autoOpenTab === 'off') return;
     if (dismissedGeneration.get(workspaceId) === generation) return;
     if (typeof client.workspaceLayout !== 'function') {
       openWorkspaceBrowserPanel(client, workspaceId, {
@@ -212,6 +252,7 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
   });
 
   const addButton = (workspaceId: string) => {
+    watchForSweep(workspaceId);
     if (stopped || buttons.has(workspaceId) || typeof client.addHeaderButton !== 'function') return;
     buttons.set(workspaceId, client.addHeaderButton({
       id: 'server-browser',
@@ -221,6 +262,8 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
   };
 
   const dropWorkspace = (workspaceId: string) => {
+    sweepWatchers.get(workspaceId)?.();
+    sweepWatchers.delete(workspaceId);
     buttons.get(workspaceId)?.remove();
     buttons.delete(workspaceId);
     clearDismissal(workspaceId);
@@ -233,7 +276,7 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
     }
   });
 
-  if (typeof client.addHeaderButton === 'function' && typeof client.paseo?.workspaces?.list === 'function') {
+  if (typeof client.paseo?.workspaces?.list === 'function') {
     void client.paseo.workspaces.list({ subscribe: {} }).then(({ entries, subscription }) => {
       if (stopped) {
         void subscription.release();
@@ -268,6 +311,8 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
       stopWorkspaces();
       stopActivity?.();
       for (const id of [...closeWatchers.keys()]) clearCloseWatcher(id);
+      for (const unsubscribe of sweepWatchers.values()) unsubscribe();
+      sweepWatchers.clear();
       for (const id of [...buttons.keys()]) dropWorkspace(id);
     },
   };
