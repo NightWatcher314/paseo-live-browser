@@ -340,6 +340,16 @@ npm run test:ui   # Playwright 在桌面 1120×760 和手机 390×844 下检查�
 WebSocket 地址可用 `BROWSER_TEST_DAEMON_URL` 覆盖；数据目录按 `PASEO_LIVE_BROWSER_DATA` / `PASEO_LIVE_BROWSER_RUNTIME` 解析。
 测试报告和截图写到 `artifacts/`，已被 `.gitignore` 排除。
 
+## 更多 Paseo 插件
+
+同作者的其他 Paseo 插件，可与 Live Browser 搭配使用：
+
+- **[Tree Sidebar](https://github.com/NightWatcher314/paseo-tree-sidebar)** — 多代理树形侧边栏，将子代理、后台任务和跨 worktree 会话按血缘嵌套展示，支持内联搜索筛选、置顶与折叠。
+- **[Custom Title](https://github.com/NightWatcher314/paseo-custom-title)** — 跨所有工作区（含非 Git 目录）自定义全局标题生成提示词，复用 Paseo 元数据生成模型。
+- **[Reply Quote](https://github.com/NightWatcher314/paseo-reply-quote)** — 在桌面端/Web 端通过划词条、在 iOS/Android 通过引用弹层与对话大纲，引用任意一段 Agent 回复到输入框。
+- **[Usage Bridge](https://github.com/NightWatcher314/paseo-usage-bridge)** — 将任意可执行脚本接入 Paseo 用量面板，统一监控中转站、第三方服务商或自定义 API 的配额、窗口与余额。
+- **[Paseo Loader](https://github.com/NightWatcher314/paseo-loader)** — 将 Paseo 生成回复时的默认点阵替换为旋转符号、轮播状态词与脉冲三点，支持自定义词库与主题配色。
+
 ## 致谢
 
 Live Browser fork 自 Zhihan JIANG 等人在 [zhjiang22/paseo-plugins](https://github.com/zhjiang22/paseo-plugins) 中的 Server Browser，在此基础上加入了实时推流、工作区标签、自动挂载 Agent、共享 Profile 等改动，详见 [CHANGELOG.md](CHANGELOG.md)。端口发现改编自 [paseo-port-forward](https://github.com/alessandrocornacchia/paseo-port-forward)，见 [NOTICE](NOTICE)。

@@ -76,3 +76,13 @@ The plugin reads the daemon's workspace list and agent profiles, and keeps its l
 - No download manager, audio, video or full keyboard mapping; paste is plain text, one way only.
 - Typing stops whenever a frame loads a new document.
 - Single sign-on, captchas and server-blocking sites need checking per site. A crash can lose unsaved cookies and unsent forms.
+
+## More Paseo plugins
+
+Companion plugins from the same author that pair well with Live Browser:
+
+- **[Tree Sidebar](https://github.com/NightWatcher314/paseo-tree-sidebar)** — Agent tree sidebar that nests sub-agents, background tasks, and linked git worktrees under their parent session, with inline search, filtering, pins, and folding.
+- **[Custom Title](https://github.com/NightWatcher314/paseo-custom-title)** — Customize global workspace title prompts across all workspaces (including non-Git directories), reusing Paseo's Metadata Generation model.
+- **[Reply Quote](https://github.com/NightWatcher314/paseo-reply-quote)** — Quote any part of an agent's reply into the composer, with a selection bar on desktop/web and a quote sheet with turn outline on iOS and Android.
+- **[Usage Bridge](https://github.com/NightWatcher314/paseo-usage-bridge)** — Bridge any executable script into Paseo Usage to track quotas, rolling windows, and balances from relays or custom APIs.
+- **[Paseo Loader](https://github.com/NightWatcher314/paseo-loader)** — Replace Paseo's working dot loader with a spinning symbol, cycling status words, and pulsing dots.
