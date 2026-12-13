@@ -214,12 +214,13 @@ test('lazy bridge lists tools without booting Chromium, auto-boots on first call
       assert.equal(status.profileMode, 'shared');
       assert.ok(status.cookieCount >= 1);
 
-      // Verify shared-state.json is encrypted at rest (no plaintext cookie leak)
-      const savedText = await readFile(manager.sharedStatePath, 'utf8');
+      // Verify default profile file is encrypted at rest (no plaintext cookie leak) and legacy shared-state.json is not double-written
+      const savedText = await readFile(saved.path, 'utf8');
       const savedRaw = JSON.parse(savedText);
       assert.equal(savedRaw.encrypted, true);
       assert.equal(savedRaw.alg, 'aes-256-gcm');
       assert.ok(!savedText.includes('ok123'));
+      await assert.rejects(() => readFile(manager.sharedStatePath, 'utf8'));
     } finally {
       await bridge.close();
     }
@@ -531,6 +532,106 @@ test('browser_snapshot supports interactiveOnly and filter options in bridge', a
       assert.doesNotMatch(textOut, /Noise paragraph/);
     } finally {
       await bridge.close();
+    }
+  } finally {
+    await manager.close();
+    site.closeAllConnections();
+    await new Promise<void>((resolve) => site.close(() => resolve()));
+    await rm(dataRoot, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('lazy static catalog aligns with Playwright MCP 0.0.82, normalizes legacy args, supports browser_find in batch, and reaps idle MCP child', { timeout: 60_000 }, async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'sb-p1-compat-'));
+  const workDir = await mkdtemp(path.join(tmpdir(), 'sb-p1-compat-work-'));
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>Compat</title><button id="pub" onclick="document.title=\'Clicked\'">Publish Release</button><p>Noise</p>');
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const addr = site.address();
+  assert(addr && typeof addr !== 'string');
+  const url = `http://127.0.0.1:${addr.port}/`;
+  try {
+    await manager.prepareBridge();
+    manager.setWorkspaceDirectory('compat-ws', workDir);
+    const childProc = spawn(
+      process.execPath,
+      [manager.bridgePath, manager.metadataPath('compat-ws'), '--lazy', '--workspace', 'compat-ws', '--cwd', workDir],
+      { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PASEO_LIVE_BROWSER_MCP_IDLE_MS: '600' } },
+    );
+    const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+    let nextId = 1;
+    createInterface({ input: childProc.stdout }).on('line', (line) => {
+      let msg: any;
+      try { msg = JSON.parse(line); } catch { return; }
+      const item = pending.get(msg.id);
+      if (item) {
+        pending.delete(msg.id);
+        if (msg.error) item.reject(new Error(msg.error.message || 'MCP error'));
+        else item.resolve(msg.result);
+      }
+    });
+    const request = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      childProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    try {
+      await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      childProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+
+      // 1. Lazy static catalog matches 0.0.82 schemas without booting Chrome
+      const listed = await request('tools/list', {});
+      const byName = new Map<string, any>(listed.tools.map((t: any) => [t.name, t]));
+      assert.deepEqual(byName.get('browser_click')?.inputSchema?.required, ['target']);
+      assert.ok(byName.get('browser_find')?.inputSchema?.properties?.text);
+      assert.ok(byName.get('browser_find')?.inputSchema?.properties?.regex);
+      assert.equal(byName.get('browser_find')?.inputSchema?.properties?.query, undefined);
+      assert.ok(byName.get('browser_snapshot')?.inputSchema?.properties?.interactiveOnly);
+      assert.ok(byName.get('browser_snapshot')?.inputSchema?.properties?.filter);
+      assert.deepEqual(byName.get('browser_take_screenshot')?.inputSchema?.required, ['scale']);
+      assert.deepEqual(byName.get('browser_console_messages')?.inputSchema?.required, ['level']);
+      assert.deepEqual(byName.get('browser_network_requests')?.inputSchema?.required, ['static']);
+
+      // 2. Compat mapping: legacy query on browser_find & browser_find inside browser_batch + filtered finalSnapshot
+      const navRes = await request('tools/call', { name: 'browser_navigate', arguments: { url } });
+      assert.notEqual(navRes.isError, true);
+      const findLegacy = await request('tools/call', { name: 'browser_find', arguments: { query: 'Publish Release' } });
+      assert.notEqual(findLegacy.isError, true, JSON.stringify(findLegacy));
+      assert.match(findLegacy.content?.[0]?.text ?? '', /Publish Release/);
+
+      const batchRes = await request('tools/call', {
+        name: 'browser_batch',
+        arguments: {
+          steps: [
+            { tool: 'browser_find', arguments: { text: 'Publish Release' } },
+            { tool: 'browser_click', arguments: { ref: '#pub', element: 'Publish button' } },
+          ],
+          finalSnapshot: { interactiveOnly: true, filter: 'Publish' },
+        },
+      });
+      assert.notEqual(batchRes.isError, true, JSON.stringify(batchRes));
+      const parsed = JSON.parse(batchRes.content?.[0]?.text ?? '{}');
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.completedSteps, 2);
+      assert.match(parsed.finalSnapshot ?? '', /filtered snapshot:/);
+      assert.match(parsed.finalSnapshot ?? '', /Publish Release/);
+      assert.doesNotMatch(parsed.finalSnapshot ?? '', /Noise/);
+
+      // 3. Idle MCP child gets reaped after 600ms, and next call transparently relaunches and succeeds
+      await new Promise((r) => setTimeout(r, 1200));
+      const afterReap = await request('tools/call', { name: 'browser_evaluate', arguments: { function: '() => document.title' } });
+      assert.notEqual(afterReap.isError, true, JSON.stringify(afterReap));
+      assert.match(afterReap.content?.[0]?.text ?? '', /Clicked/);
+    } finally {
+      if (childProc.exitCode === null) {
+        const exited = new Promise<void>((resolve) => childProc.once('exit', () => resolve()));
+        childProc.kill('SIGTERM');
+        await exited;
+      }
     }
   } finally {
     await manager.close();

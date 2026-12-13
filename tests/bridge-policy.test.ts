@@ -230,7 +230,7 @@ test('a reordered Playwright tab list selects the child index of the target URL'
   const calls=await toolNames(mcpLog);
   assert.deepEqual(calls.map(entry=>entry.name),['browser_tabs','browser_tabs','browser_tabs','browser_take_screenshot']);
   assert.deepEqual(calls[1].arguments,{action:'select',index:2},'Paseo is index 2 in the child, not the plugin index 1');
-  assert.deepEqual(calls[3].arguments,{});
+  assert.deepEqual(calls[3].arguments,{scale:'css'});
 });
 
 test('the same address with one trailing slash still selects that child tab', {timeout:30000}, async t=>{

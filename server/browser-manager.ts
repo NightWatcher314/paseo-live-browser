@@ -829,8 +829,9 @@ export class BrowserManager{
   }
   return cookies;
  }
+ private static readonly MAX_PROFILE_STATE_BYTES=64*1024*1024;
  private async readStorageStateFile(file:string):Promise<BrowserStorageState>{
-  const raw=await readPrivateJson(file,10*1024*1024) as Record<string,unknown>;
+  const raw=await readPrivateJson(file,BrowserManager.MAX_PROFILE_STATE_BYTES) as Record<string,unknown>;
   const data=await this.decodeStoragePayload(raw);
   const cookies=this.sanitizeCookies(data.cookies);
   const origins=Array.isArray(data.origins)?data.origins.filter(item=>item&&typeof item==='object'&&typeof item.origin==='string'&&Array.isArray(item.localStorage)):[];
@@ -950,7 +951,6 @@ export class BrowserManager{
   const file=this.profileStatePath(safe);
   const serialized=await this.encodeStoragePayload(state);
   await this.atomicPrivate(file,serialized);
-  if(safe===DEFAULT_PROFILE_NAME)await this.atomicPrivate(this.sharedStatePath,serialized).catch(()=>{});
   return file;
  }
  private async clearSessionStorage(session:LiveSession):Promise<void>{
@@ -1215,7 +1215,7 @@ export class BrowserManager{
    if(name!==ISOLATED_PROFILE_NAME){
     try{
      const p=this.profileStatePath(name);
-     const rawCheck=await readPrivateJson(p,10*1024*1024).catch(()=>null) as Record<string,unknown>|null;
+     const rawCheck=await readPrivateJson(p,BrowserManager.MAX_PROFILE_STATE_BYTES).catch(()=>null) as Record<string,unknown>|null;
      if(rawCheck)fileEncrypted=rawCheck.encrypted===true;
      const state=await this.readProfileState(name);
      if(state){
