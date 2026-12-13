@@ -79,4 +79,4 @@ export interface BrowserContext {
   on(event:'page',listener:(page:BrowserPage)=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
 }
-export interface BrowserConnection { contexts():BrowserContext[]; newContext?(options?:Record<string,unknown>):Promise<BrowserContext>; close():Promise<void>; version?():string }
+export interface BrowserConnection { contexts():BrowserContext[]; newContext?(options?:Record<string,unknown>):Promise<BrowserContext>; newBrowserCDPSession?():Promise<BrowserCDPSession>; close():Promise<void>; version?():string }

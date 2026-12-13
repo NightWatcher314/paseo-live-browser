@@ -73,7 +73,7 @@ export function headlessShellExecutable(platform:NodeJS.Platform=process.platfor
 export type SandboxMode='auto'|'on'|'off';
 export function browserSandboxMode(env:NodeJS.ProcessEnv=process.env):SandboxMode{const value=env.PASEO_LIVE_BROWSER_SANDBOX?.trim();return value==='1'?'on':value==='0'?'off':'auto';}
 export function chromiumArguments(options:{profileDir:string;width:number;height:number;proxy?:string;sandbox?:boolean;headlessNew?:boolean}):string[]{
- return [options.headlessNew?'--headless=new':'--headless',...(options.headlessNew?['--disable-blink-features=AutomationControlled','--force-device-scale-factor=2']:[]),...(options.sandbox?[]:['--no-sandbox']),'--disable-dev-shm-usage','--disable-crash-reporter','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update',
+ return [options.headlessNew?'--headless=new':'--headless',...(options.headlessNew?['--disable-blink-features=AutomationControlled','--force-device-scale-factor=2']:[]),...(options.sandbox?[]:['--no-sandbox']),'--disable-dev-shm-usage','--disable-crash-reporter','--password-store=basic','--use-mock-keychain','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update',
   '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--host-resolver-rules=${blockedHostResolverRules()}`,...(options.proxy?[`--proxy-server=${options.proxy}`]:[]),`--user-data-dir=${options.profileDir}`,`--window-size=${options.width},${options.height}`,'about:blank'];
 }
 /** Environment variables a child process may inherit: paths, locale, time zone, temporary and XDG folders. Everything else in the daemon's environment stays out. */

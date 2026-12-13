@@ -1145,10 +1145,21 @@ export class BrowserManager{
   runtime.stopping=true;
   if(this.runtimes.get(runtime.profileName)===runtime)this.runtimes.delete(runtime.profileName);
   runtime.dialogWatch?.close();runtime.dialogWatch=undefined;
+  const exited=runtime.child.exitCode===null&&runtime.child.signalCode===null
+   ?new Promise<void>(resolve=>runtime.child.once('exit',()=>resolve()))
+   :Promise.resolve();
+  // Ask Chromium to flush SQLite Cookies/Storage and shut down cleanly via CDP Browser.close before falling back to SIGTERM.
+  if(runtime.child.exitCode===null&&runtime.child.signalCode===null&&typeof runtime.browser.newBrowserCDPSession==='function'){
+   try{
+    const cdp=await withTimeout(runtime.browser.newBrowserCDPSession().catch(()=>null),1500,()=>null);
+    if(cdp)await withTimeout(cdp.send('Browser.close').catch(()=>{}),2000,()=>undefined);
+   }catch{}
+   await Promise.race([exited,sleep(2500)]);
+  }
   await withTimeout(runtime.browser.close().catch(()=>{}),3000,()=>undefined);
   if(runtime.child.exitCode===null&&runtime.child.signalCode===null){
    runtime.child.kill('SIGTERM');
-   await Promise.race([new Promise<void>(resolve=>runtime.child.once('exit',()=>resolve())),sleep(3000)]);
+   await Promise.race([exited,sleep(3000)]);
    if(runtime.child.exitCode===null&&runtime.child.signalCode===null)runtime.child.kill('SIGKILL');
   }
  }

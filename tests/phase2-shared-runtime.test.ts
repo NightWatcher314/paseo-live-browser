@@ -241,11 +241,26 @@ test('Phase 2: /profile-cdp hold starts ProfileRuntime for SSO, keeps it alive a
     body: JSON.stringify({ profileName: 'default', ttlMs: 30_000 }),
   });
   assert.equal(acquireRes.status, 200);
-  const acquired = await acquireRes.json() as { ok: boolean; holdId: string; cdpEndpoint: string; browserPid: number; profileDir: string };
+  const acquired = await acquireRes.json() as { ok: boolean; holdId: string; cdpEndpoint: string; wsEndpoint: string; browserPid: number; profileDir: string };
   assert.equal(acquired.ok, true);
   assert.match(acquired.cdpEndpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert(acquired.holdId);
   assert(acquired.browserPid > 1);
+
+  // Inject a persistent cookie over CDP during hold 1 to verify it survives full Chromium exit and restart.
+  const { createRequire } = await import('node:module');
+  const { chromium } = createRequire(path.join(defaultRuntimeRoot(), 'package.json'))('playwright');
+  const cdpBrowser1 = await chromium.connectOverCDP(acquired.wsEndpoint, { timeout: 15_000 });
+  await cdpBrowser1.contexts()[0].addCookies([{
+    name: 'sso_persist_check',
+    value: 'survived_restart',
+    domain: 'auth.example.test',
+    path: '/',
+    expires: Math.floor(Date.now() / 1000) + 3600,
+    httpOnly: true,
+    secure: true,
+  }]);
+  await cdpBrowser1.close();
 
   // Starting and stopping a workspace on default shares the same PID and does NOT stop it while SSO hold is active.
   await manager.start('sso-ws');
@@ -263,4 +278,23 @@ test('Phase 2: /profile-cdp hold starts ProfileRuntime for SSO, keeps it alive a
   });
   assert.equal(releaseRes.status, 200);
   await waitForExit(acquired.browserPid);
+
+  // Acquiring a fresh hold after full Chromium exit must still see the persistent cookie!
+  const acquireRes2 = await fetch(`${gate.endpoint}/profile-cdp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    body: JSON.stringify({ profileName: 'default' }),
+  });
+  assert.equal(acquireRes2.status, 200);
+  const acquired2 = await acquireRes2.json() as { ok: boolean; holdId: string; wsEndpoint: string; browserPid: number };
+  const cdpBrowser2 = await chromium.connectOverCDP(acquired2.wsEndpoint, { timeout: 15_000 });
+  const persisted = await cdpBrowser2.contexts()[0].cookies(['https://auth.example.test']);
+  await cdpBrowser2.close();
+  await fetch(`${gate.endpoint}/profile-cdp/release`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    body: JSON.stringify({ holdId: acquired2.holdId }),
+  });
+  await waitForExit(acquired2.browserPid);
+  assert.equal(persisted.find((c: any) => c.name === 'sso_persist_check')?.value, 'survived_restart');
 });
