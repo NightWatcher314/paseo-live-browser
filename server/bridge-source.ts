@@ -136,6 +136,13 @@ function notRunning(){const missing=new Error(text('notRunning'));missing.code='
 // every call, before this).
 let confirmedBrowser={session:'',at:0};
 function windowsArguments(commandLine){return (commandLine.match(/(?:[^" \t\r\n]+|"[^"]*")+/g)||[]).map(argument=>argument.replace(/"/g,''));}
+function expectedProfileDir(value){
+ if(typeof value?.profileDir==='string'&&isAbsolute(value.profileDir)){
+  const dataRoot=dirname(dirname(metadataPath));
+  if(inside(dataRoot,value.profileDir))return value.profileDir;
+ }
+ return join(dirname(metadataPath),'profile');
+}
 async function windowsBrowserRunning(value){
  const pid=value.browserPid,session=JSON.stringify([pid,value.token,value.epoch]),age=Date.now()-confirmedBrowser.at;
  if(confirmedBrowser.session===session&&age>=0&&age<budgets.processCheckMs)return true;
@@ -143,7 +150,7 @@ async function windowsBrowserRunning(value){
  const query="$p=Get-CimInstance Win32_Process -Filter 'ProcessId="+pid+"'; if($p -and (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::Write($p.CommandLine)}";
  const {stdout}=await promisify(execFile)(ps,['-NoProfile','-NonInteractive','-Command',query],{windowsHide:true,timeout:5000});
  const args=windowsArguments(stdout);
- if(!args.includes('--user-data-dir='+join(dirname(metadataPath),'profile'))||!args.includes('--remote-debugging-address=127.0.0.1'))return false;
+ if(!args.includes('--user-data-dir='+expectedProfileDir(value))||!args.includes('--remote-debugging-address=127.0.0.1'))return false;
  confirmedBrowser={session,at:Date.now()};return true;
 }
 // A session.json left by a crash, a kill or a reboot names ports anyone may hold now. It counts only while the Chromium it
@@ -156,7 +163,7 @@ async function browserRunning(value){
   if(process.platform==='win32')return await windowsBrowserRunning(value);
   const info=await lstat('/proc/'+pid);if(process.getuid&&info.uid!==process.getuid())return false;
   const command=await readFile('/proc/'+pid+'/cmdline','utf8'),args=command.split('\0'),spaced=' '+command.replace(/\0/g,' ')+' ';
-  return ['--user-data-dir='+join(dirname(metadataPath),'profile'),'--remote-debugging-address=127.0.0.1'].every(argument=>args.includes(argument)||spaced.includes(' '+argument+' '));
+  return ['--user-data-dir='+expectedProfileDir(value),'--remote-debugging-address=127.0.0.1'].every(argument=>args.includes(argument)||spaced.includes(' '+argument+' '));
  }catch{confirmedBrowser={session:'',at:0};return false;}
 }
 async function readMetadata(){
@@ -480,6 +487,33 @@ async function selectActiveTabForLease(leaseId){
 function extractResultText(result){
  return (result&&Array.isArray(result.content)?result.content:[]).filter(item=>item&&item.type==='text').map(item=>item.text).join('\n');
 }
+async function fetchLiveToolsFromGate(){
+ try{
+  const gateFile=join(dirname(dirname(metadataPath)),'gate.json');
+  const gate=await readJson(gateFile,65536);
+  const endpointUrl=new URL(gate.endpoint);
+  if(endpointUrl.protocol!=='http:'||endpointUrl.hostname!=='127.0.0.1')return null;
+  const response=await fetch(gate.endpoint+'/mcp/tools',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+gate.token},body:'{}',signal:AbortSignal.timeout(5000)});
+  if(!response.ok)return null;
+  const data=await response.json();
+  return Array.isArray(data?.tools)?{tools:data.tools}:null;
+ }catch{return null;}
+}
+async function ensureSessionMetadata(){
+ try{return await awaitMetadata(lazyMode?1500:5000);}
+ catch(error){
+  if(!lazyMode||!error||error.code!=='ENOENT')throw error;
+  await ensureWorkspaceStarted();
+  return awaitMetadata(15000);
+ }
+}
+async function callInProcessMcp(fresh,name,args){
+ const timeoutMs=name==='browser_batch'&&Array.isArray(args?.steps)?Math.max(budgets.mcpCallMs+5000,args.steps.length*15000+30000):budgets.mcpCallMs+5000;
+ const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args}),signal:AbortSignal.timeout(timeoutMs)});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data?.error||text('callFailed'));
+ return data;
+}
 async function handle(message){
  if(!message.method){child?.stdin.write(JSON.stringify(message)+'\n');return;}
  if(message.method==='initialize'){
@@ -489,7 +523,13 @@ async function handle(message){
    send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.0.0'},instructions:serverInstructions}});
    return;
   }
-  await launch(await awaitMetadata(Number(process.env.PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS)||20000));
+  const fresh=await awaitMetadata(Number(process.env.PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS)||20000);
+  metadata=fresh;
+  if(fresh.mcpMode==='inprocess'){
+   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.0.0'},instructions:serverInstructions}});
+   return;
+  }
+  await launch(fresh);
   const result=await callChild(message.method,initializeParams,budgets.mcpCallMs);
   send({jsonrpc:'2.0',id:message.id,result:{...result,instructions:serverInstructions+'\n'+(result.instructions||'')}});return;
  }
@@ -497,18 +537,40 @@ async function handle(message){
  if(message.method!=='tools/call'){
   if(message.method==='notifications/initialized'){
    initialized=true;
-   if(lazyMode&&!child)return;
+   if((lazyMode&&!child)||metadata?.mcpMode==='inprocess')return;
+  }
+  if(metadata?.mcpMode==='inprocess'){
+   if(message.id!==undefined){
+    if(message.method==='tools/list'){
+     const live=await fetchLiveToolsFromGate();
+     send({jsonrpc:'2.0',id:message.id,result:live||lazyIdleResults['tools/list']()});
+    }else{
+     send(Object.hasOwn(lazyIdleResults,message.method)
+      ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
+      :{jsonrpc:'2.0',id:message.id,error:{code:-32601,message:'Method not found'}});
+    }
+   }
+   return;
   }
   // MCP clients probe and list (server/discover, tools/list, resources/list, ping…) when an Agent starts. Only a tool call
   // is real browser use, so while the browser is not running every other request is answered here instead of starting it
   // (which would also open the workspace tab).
   if(lazyMode&&!child){
    let running=false;
-   try{await readMetadata();running=true;}catch{}
-   if(!running){
-    if(message.id!==undefined)send(Object.hasOwn(lazyIdleResults,message.method)
-     ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
-     :{jsonrpc:'2.0',id:message.id,error:{code:-32601,message:'Method not found'}});
+   let fresh=null;
+   try{fresh=await readMetadata();running=true;}catch{}
+   if(!running||fresh?.mcpMode==='inprocess'){
+    if(fresh)metadata=fresh;
+    if(message.id!==undefined){
+     if(message.method==='tools/list'){
+      const live=running&&fresh?.mcpMode==='inprocess'?await fetchLiveToolsFromGate():null;
+      send({jsonrpc:'2.0',id:message.id,result:live||lazyIdleResults['tools/list']()});
+     }else{
+      send(Object.hasOwn(lazyIdleResults,message.method)
+       ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
+       :{jsonrpc:'2.0',id:message.id,error:{code:-32601,message:'Method not found'}});
+     }
+    }
     return;
    }
   }
@@ -519,6 +581,20 @@ async function handle(message){
  }
  const name=message.params?.name;
  const args=message.params?.arguments||{};
+ // In-process control plane: zero @playwright/mcp child processes, zero URL/title tab guessing.
+ if(lazyMode||metadata?.mcpMode==='inprocess'){
+  try{
+   const fresh=await ensureSessionMetadata();
+   if(fresh.mcpMode==='inprocess'){
+    metadata=fresh;
+    const result=await callInProcessMcp(fresh,name,args);
+    send({jsonrpc:'2.0',id:message.id,result});
+    return;
+   }
+  }catch(error){
+   if(metadata?.mcpMode==='inprocess'||lazyMode){refusal(message.id,error instanceof Error?error.message:text('callFailed'));return;}
+  }
+ }
  if(name==='browser_handle_dialog'){
   try{if(lazyMode)await ensureChild();const value=await control('dialog',{accept:args.accept,promptText:args.promptText,dialogId:args.dialogId});send({jsonrpc:'2.0',id:message.id,result:textResult(value)});}
   catch(error){refusal(message.id,error.message||text('dialogFailed'));}

@@ -36,7 +36,7 @@ export const runtimeSettingsSchema = z.object({
   homeUrl: z.string().max(2048).default(DEFAULT_HOME_URL),
   profileMode: profileModeSchema.default('shared'),
   idleTimeoutMinutes: z.number().int().min(0).max(1440).default(25),
-  maxConcurrentBrowsers: z.number().int().min(0).max(20).default(3),
+  maxConcurrentBrowsers: z.number().int().min(0).max(20).default(6),
 });
 export type RuntimeSettingsValues = z.infer<typeof runtimeSettingsSchema>;
 
@@ -48,7 +48,7 @@ export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettingsValues = {
   homeUrl: DEFAULT_HOME_URL,
   profileMode: 'shared',
   idleTimeoutMinutes: 25,
-  maxConcurrentBrowsers: 3,
+  maxConcurrentBrowsers: 6,
 };
 
 export const runtimeSettings = defineSettings({

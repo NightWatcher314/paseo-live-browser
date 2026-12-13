@@ -197,10 +197,11 @@ test('saved tabs drop fragments and one-time credentials but reopen with their o
 
 test('the browser\'s directories must be real directories of the daemon user and are kept at 0700', { timeout:60_000 }, async t => {
   const { manager, dataRoot } = await managed(t);
-  await mkdir(path.join(dataRoot, 'loose', 'profile'), { recursive:true });
-  await chmod(path.join(dataRoot, 'loose', 'profile'), 0o755);
+  const sharedProfile = path.join(dataRoot, '.profiles', 'default', 'chromium');
+  await mkdir(sharedProfile, { recursive:true });
+  await chmod(sharedProfile, 0o755);
   await manager.start('loose');
-  for (const directory of [dataRoot, path.join(dataRoot, 'loose'), path.join(dataRoot, 'loose', 'profile'), path.join(dataRoot, 'loose', 'artifacts')])
+  for (const directory of [dataRoot, path.join(dataRoot, 'loose'), sharedProfile, path.join(dataRoot, 'loose', 'artifacts')])
     assert.equal((await stat(directory)).mode & 0o777, 0o700, directory);
   const elsewhere = await mkdtemp(path.join(tmpdir(), 'paseo-browser-elsewhere-'));
   t.after(() => rm(elsewhere, { recursive:true, force:true }));

@@ -375,18 +375,17 @@ test('profile encryption at rest, diff logout sync, fork snapshot, and auto-relo
 
   const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
   try {
-    // 1. Login on ws-a and sync -> file on disk is AES-256-GCM encrypted (no plaintext cookie).
+    // 1. Login on ws-a -> persisted natively in shared profile (no automatic default.json bloat); explicit export stays encrypted.
     await manager.start('ws-a');
     await manager.action('ws-a', { kind: 'navigate', url: `${baseUrl}/login` });
     await manager.action('ws-a', { kind: 'mode', mode: 'agent' });
-    const rawOnDisk = await readFile(path.join(dataRoot, '.profiles', 'default.json'), 'utf8');
+    const exported = await manager.saveSharedState('ws-a');
+    const rawOnDisk = await readFile(exported.path, 'utf8');
     const parsedDisk = JSON.parse(rawOnDisk);
     assert.equal(parsedDisk.encrypted, true);
     assert.equal(parsedDisk.alg, 'aes-256-gcm');
     assert.ok(!rawOnDisk.includes('secret_val_999'), 'plaintext cookie must not appear on disk');
 
-    // Seed an unrelated domain cookie into default to verify diff sync preserves unvisited domains.
-    await manager.applySharedState('ws-a');
     const stateBefore = await manager.state('ws-a');
     assert.equal(stateBefore.profileName, 'default');
     assert.equal(stateBefore.forkedFrom, null);
@@ -403,12 +402,22 @@ test('profile encryption at rest, diff logout sync, fork snapshot, and auto-relo
 
     await manager.action('ws-b', { kind: 'mode', mode: 'manual' });
     await manager.action('ws-b', { kind: 'navigate', url: `${baseUrl}/logout` });
+    await manager.action('ws-b', { kind: 'navigate', url: `${baseUrl}/check` });
+    const readBForked = await manager.read('ws-b', { mode: 'visible', maxChars: 1000 });
+    assert.doesNotMatch(readBForked.content, /secret_val_999/);
+    // ws-a on default must still be logged in because fork never wrote back!
+    await manager.action('ws-a', { kind: 'mode', mode: 'manual' });
+    await manager.action('ws-a', { kind: 'navigate', url: `${baseUrl}/check` });
+    const readAStillIn = await manager.read('ws-a', { mode: 'visible', maxChars: 1000 });
+    assert.match(readAStillIn.content, /secret_val_999/);
     await manager.action('ws-b', { kind: 'mode', mode: 'agent' });
     // Switching ws-b back to default must still have the intact cookie because fork never wrote back!
     const restored = await manager.manageProfile('ws-b', { action: 'switch', name: 'default', reload: true }, 'agent');
     assert.equal(restored.activeProfile, 'default');
     assert.equal(restored.forkedFrom, null);
     assert.ok((restored.importedCookies as number) >= 1);
+    const readBRestored = await manager.read('ws-b', { mode: 'visible', maxChars: 1000 });
+    assert.match(readBRestored.content, /secret_val_999/);
 
     // 3. Explicit logout on ws-a (bound to default) propagates via visitedHosts diff so new ws-c does not resurrect old cookie.
     await manager.action('ws-a', { kind: 'mode', mode: 'manual' });

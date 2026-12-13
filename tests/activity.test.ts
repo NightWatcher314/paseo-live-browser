@@ -110,7 +110,8 @@ test('manual and Agent browser activity remains private, per-workspace, and comp
   const metadata=JSON.parse(await readFile(manager.metadataPath(workspaceId),'utf8'));
   const argv=(await readFile(`/proc/${metadata.browserPid}/cmdline`,'utf8')).split('\0');
   const actual=argv.join(' ').match(/(?:^| )--user-data-dir=([^\s]+)/)?.[1];assert(actual,'Missing test profile argument');
-  assert.equal(await realpath(actual),await realpath(path.join(dataRoot,workspaceId,'profile')),'Only the temporary test Chromium may be signalled');
+  const expectedProfile=typeof metadata.profileDir==='string'?metadata.profileDir:path.join(dataRoot,workspaceId,'profile');
+  assert.equal(await realpath(actual),await realpath(expectedProfile),'Only the temporary test Chromium may be signalled');
   process.kill(metadata.browserPid,'SIGKILL');
   const deadline=Date.now()+5000;
   while(Date.now()<deadline&&(await manager.state(workspaceId)).status!=='error')await pause(50);

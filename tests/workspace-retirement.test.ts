@@ -17,7 +17,7 @@ async function waitForExit(pid:number){
 
 test('retiring a workspace stops its Chromium, revokes leases and recovery, and keeps the profile', {timeout:30_000},async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-retirement-'));
-  let manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+  let manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot(),profileMode:'isolated'});
   const workspaceId='archived-workspace';
   try{
     manager.setWorkspaceDirectory(workspaceId,dataRoot);
@@ -43,21 +43,21 @@ test('retiring a workspace stops its Chromium, revokes leases and recovery, and 
     const [left,...others]=await manager.listOrphans([]);
     assert.deepEqual(others,[]);assert.equal(left.workspaceId,workspaceId);assert.equal(left.kind,'profile');assert.equal(left.pid,null);assert.equal(left.desiredRunning,false);
     assert(left.profileBytes!>='saved profile'.length,'the size counts the Profile');assert(left.lastUsedAt!>Date.now()-60_000);
-    await manager.close();manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+    await manager.close();manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot(),profileMode:'isolated'});
     await manager.restore([workspaceId]);assert.equal((await manager.state(workspaceId)).status,'idle','retirement survives plugin reload');
   }finally{await manager.close();await rm(dataRoot,{recursive:true,force:true});}
 });
 
 test('orphan cleanup finds saved desired-running sessions and refuses active workspaces', {timeout:30_000},async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-orphan-'));
-  let manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+  let manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot(),profileMode:'isolated'});
   try{
     await manager.start('forgotten');
     const live=await manager.listOrphans([]);assert.equal(live.length,1);assert.equal(live[0].workspaceId,'forgotten');assert.equal(live[0].desiredRunning,true);assert(live[0].pid);
     assert.deepEqual(await manager.listOrphans(['forgotten']),[]);
     await assert.rejects(manager.stopOrphan('forgotten',['forgotten']),/仍可用/);
     assert.equal((await manager.state('forgotten')).status,'running');
-    await manager.close();manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+    await manager.close();manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot(),profileMode:'isolated'});
     assert.deepEqual((await manager.listOrphans([])).map(({workspaceId,kind,status,pid,desiredRunning})=>({workspaceId,kind,status,pid,desiredRunning})),[{workspaceId:'forgotten',kind:'process',status:'idle',pid:null,desiredRunning:true}]);
     await manager.stopOrphan('forgotten',[]);
     assert.deepEqual((await manager.listOrphans([])).map(item=>[item.workspaceId,item.kind,item.pid]),[['forgotten','profile',null]],'stopping keeps the logins; they are listed as saved data');
@@ -84,7 +84,7 @@ test('a failed retirement write still stops Chromium and cleanup can be retried'
 
 test('retirement cancels a slow startup before it can spawn after the bounded shutdown returns', {timeout:20_000},async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-retirement-starting-'));
-  const manager=new BrowserManager({dataRoot,runtimeRoot:path.join(dataRoot,'runtime')}),workspaceId='starting-workspace';
+  const manager=new BrowserManager({dataRoot,runtimeRoot:path.join(dataRoot,'runtime'),profileMode:'isolated'}),workspaceId='starting-workspace';
   let entered!:()=>void,release!:()=>void,launches=0;
   const waiting=new Promise<void>(resolve=>{entered=resolve;}),held=new Promise<void>(resolve=>{release=resolve;});
   const internals=manager as unknown as {executable:()=>Promise<string>;launchChromium:()=>Promise<never>;sessions:Map<string,unknown>;workspaceDirectories:Map<string,string>};
@@ -108,7 +108,7 @@ test('retirement cancels a slow startup before it can spawn after the bounded sh
 
 test('a restored workspace starts its browser again with the kept Profile; a gone one can have its data deleted', {timeout:60_000},async()=>{
   const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-restore-'));
-  const manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()}),workspaceId='restored-workspace';
+  const manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot(),profileMode:'isolated'}),workspaceId='restored-workspace';
   try{
     manager.setWorkspaceDirectory(workspaceId,dataRoot,'demo-project / feat/restore');
     await manager.start(workspaceId);

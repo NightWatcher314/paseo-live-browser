@@ -57,11 +57,11 @@ function pageAt(browser:Browser, url:string):Page {
 }
 
 async function killOwnBrowser(manager:BrowserManager, workspaceId:string):Promise<Metadata> {
-  const value=await metadata(manager, workspaceId);
+  const value=await metadata(manager, workspaceId) as Metadata & { profileDir?: string };
   assert(Number.isSafeInteger(value.browserPid) && value.browserPid>1 && value.browserPid!==process.pid);
   // Never signal a PID solely because it was recorded in a file. Check its live
   // command line against this exact, newly created test profile first.
-  const profile=path.join(manager.dataRoot, workspaceId, 'profile');
+  const profile=value.profileDir ?? path.join(manager.dataRoot, workspaceId, 'profile');
   // Chromium may rewrite argv as one process-title string. Our mkdtemp path has
   // no spaces, so either NUL or space boundaries can be checked unambiguously.
   const commandLine=await readFile(`/proc/${value.browserPid}/cmdline`, 'utf8');
@@ -69,6 +69,7 @@ async function killOwnBrowser(manager:BrowserManager, workspaceId:string):Promis
   assert.equal(profileArguments.length,1,'Refuse to signal a process without one explicit Chromium profile');
   const actualProfile=profileArguments[0][1];
   assert.equal(await realpath(actualProfile),await realpath(profile),'Refuse to signal a browser outside this isolated test profile');
+  assert((await realpath(actualProfile)).startsWith(await realpath(manager.dataRoot)),'Refuse to signal a browser outside test dataRoot');
   assert(['chrome','chrome-headless-shell'].includes(path.basename(await realpath(`/proc/${value.browserPid}/exe`))), 'Refuse to signal an unexpected executable');
   process.kill(value.browserPid, 'SIGKILL');
   return value;

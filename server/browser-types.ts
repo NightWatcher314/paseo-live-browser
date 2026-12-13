@@ -7,15 +7,18 @@ export interface BrowserRequest {
 }
 export interface BrowserResponse { status():number; request():BrowserRequest; frame():BrowserFrame }
 export interface BrowserDialog {type(): 'alert'|'confirm'|'prompt'|'beforeunload';message():string;defaultValue():string;accept(promptText?:string):Promise<void>;dismiss():Promise<void>}
+export interface BrowserDownload {suggestedFilename():string;saveAs(filePath:string):Promise<void>;cancel?():Promise<void>;path?():Promise<string|null>}
 export interface BrowserCDPSession { on?(event:string,listener:(value:any)=>void):unknown; send<T=any>(method:string,params?:Record<string,unknown>):Promise<T>; detach():Promise<void> }
 export interface BrowserPage {
   on(event:'close',listener:()=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
   on(event:'dialogclosed',listener:(dialog:BrowserDialog)=>void):unknown;
+  on(event:'download',listener:(download:BrowserDownload)=>void):unknown;
   on(event:'framenavigated',listener:(frame:BrowserFrame)=>void):unknown;
   on(event:'framedetached',listener:(frame:BrowserFrame)=>void):unknown;
   on(event:'response',listener:(response:BrowserResponse)=>void):unknown;
   on(event:'requestfailed',listener:(request:BrowserRequest)=>void):unknown;
+  opener?():Promise<BrowserPage|null>;
   mainFrame():BrowserFrame;
   isClosed():boolean;
   title():Promise<string>;
@@ -68,10 +71,12 @@ export interface BrowserContext {
   setDefaultTimeout(timeout:number):void;
   setDefaultNavigationTimeout(timeout:number):void;
   storageState?(options?:{indexedDB?:boolean}):Promise<BrowserStorageState>;
+  cookies?(urls?:string|string[]):Promise<BrowserCookie[]>;
   addCookies?(cookies:BrowserCookie[]):Promise<void>;
   clearCookies?():Promise<void>;
   addInitScript?(script:string|((arg:any)=>unknown),arg?:any):Promise<void>;
+  close?():Promise<void>;
   on(event:'page',listener:(page:BrowserPage)=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
 }
-export interface BrowserConnection { contexts():BrowserContext[]; close():Promise<void>; version?():string }
+export interface BrowserConnection { contexts():BrowserContext[]; newContext?(options?:Record<string,unknown>):Promise<BrowserContext>; close():Promise<void>; version?():string }
