@@ -144,7 +144,9 @@ export function browserBadge(item: Pick<BrowserOverviewItem, 'session' | 'agent'
   if (session.status === 'error') return { label: t("browserOverview.error2"), tone: 'danger', icon: 'CircleAlert' };
   if (session.status === 'recovering') return { label: t("browserOverview.recovering"), tone: 'warning', icon: 'RefreshCw', motion: 'spin' };
   if (session.status === 'starting') return { label: t("browserOverview.starting2"), tone: 'info', icon: 'LoaderCircle', motion: 'spin' };
-  if (session.status === 'idle') return { label: t("browserOverview.notStarted"), tone: 'gray', icon: 'MonitorOff' };
+  if (session.status === 'idle') return session.hibernated
+    ? { label: t("browserOverview.hibernated"), tone: 'gray', icon: 'Moon' }
+    : { label: t("browserOverview.notStarted"), tone: 'gray', icon: 'MonitorOff' };
   if (agent?.needsPermission) return { label: t("browserOverview.needsApproval"), tone: 'warning', icon: 'Hand', motion: 'ping' };
   if (session.health?.state === 'login_required') return { label: t("browserOverview.loginRequired"), tone: 'orange', icon: 'LogIn' };
   if (session.agentBusy || currentAgentActivity(session)) return { label: t("browserOverview.agentIsWorking"), tone: 'info', icon: 'LoaderCircle', motion: 'spin' };

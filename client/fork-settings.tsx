@@ -112,6 +112,20 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
     { value: 'isolated', label: t('runtimeSettings.profileIsolated') },
     { value: 'shared', label: t('runtimeSettings.profileShared') },
   ];
+  const idleTimeoutOptions: Array<{ value: string; label: string }> = [
+    { value: '0', label: t('runtimeSettings.idleTimeoutOff') },
+    { value: '10', label: t('runtimeSettings.idleTimeoutMinutes', { minutes: 10 }) },
+    { value: '25', label: t('runtimeSettings.idleTimeoutMinutes', { minutes: 25 }) },
+    { value: '60', label: t('runtimeSettings.idleTimeoutMinutes', { minutes: 60 }) },
+    { value: '120', label: t('runtimeSettings.idleTimeoutMinutes', { minutes: 120 }) },
+  ];
+  const maxConcurrentOptions: Array<{ value: string; label: string }> = [
+    { value: '0', label: t('runtimeSettings.maxConcurrentUnlimited') },
+    { value: '2', label: t('runtimeSettings.maxConcurrentCount', { count: 2 }) },
+    { value: '3', label: t('runtimeSettings.maxConcurrentCount', { count: 3 }) },
+    { value: '5', label: t('runtimeSettings.maxConcurrentCount', { count: 5 }) },
+    { value: '8', label: t('runtimeSettings.maxConcurrentCount', { count: 8 }) },
+  ];
   const workspaceOptions = (status?.runningWorkspaces ?? []).map((ws) => ({ value: ws.id, label: ws.label }));
 
   return (
@@ -177,6 +191,33 @@ export function RuntimeSettingsScreen({ theme, layout, i18n }: PluginSurfaceProp
             <SettingsRow
               label={t('runtimeSettings.fontsStatus')}
               hint={status?.hasFontsConf ? t('runtimeSettings.fontsConfActive', { path: status.fontsConfPath }) : t('runtimeSettings.fontsConfMissing')}
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title={t('runtimeSettings.lifecycleSection')}>
+          <SettingsCard>
+            <SettingsSelect
+              label={t('runtimeSettings.idleTimeout')}
+              hint={t('runtimeSettings.idleTimeoutHint')}
+              value={String(values.idleTimeoutMinutes)}
+              options={idleTimeoutOptions}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(raw) => {
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isInteger(parsed) && parsed >= 0) void update({ idleTimeoutMinutes: parsed });
+              }}
+            />
+            <SettingsSelect
+              label={t('runtimeSettings.maxConcurrent')}
+              hint={t('runtimeSettings.maxConcurrentHint')}
+              value={String(values.maxConcurrentBrowsers)}
+              options={maxConcurrentOptions}
+              disabled={settings.status !== 'ready'}
+              onValueChange={(raw) => {
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isInteger(parsed) && parsed >= 0) void update({ maxConcurrentBrowsers: parsed });
+              }}
             />
           </SettingsCard>
         </SettingsSection>

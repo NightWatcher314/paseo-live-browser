@@ -201,6 +201,13 @@ test('v2 restores saved login, pages and settings after a crash without repeatin
     await manager.close();
     manager=new BrowserManager({dataRoot,runtimeRoot});
     await manager.restore([workspaceId]);
+    const hibernated=await manager.state(workspaceId);
+    assert.equal(hibernated.status,'idle','Lazy restore does not eagerly launch Chromium on startup');
+    assert.equal(hibernated.hibernated,true,'Lazy restore marks previously running workspace as hibernated');
+    assert.equal(hibernated.mode,'agent');
+    assert.equal(hibernated.settings?.maxTabs,4);
+    await assert.rejects(access(manager.metadataPath(workspaceId)),'No browser session.json exists before on-demand wake');
+    await manager.start(workspaceId);
     const reloaded=await stateWhen(manager,workspaceId,state=>state.status==='running');
     assert.equal(reloaded.mode,'agent');
     assert.equal(reloaded.settings?.maxTabs,4);

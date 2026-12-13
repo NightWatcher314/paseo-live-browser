@@ -27,12 +27,12 @@ const DEDICATED_BROWSER_LABEL='live-browser.workspace';
 export default function contribute(server:PluginServerContext,deps:{manager?:BrowserManager;directory?:WorkspaceDirectory;ports?:AgentPortService}={}){
  const locales=createLocaleService(server,{pluginId:'live-browser',builtins:BUILTIN_CATALOGS});
  registerClientChunks(server);
- const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode,homeUrl:DEFAULT_RUNTIME_SETTINGS.homeUrl}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
+ const manager=deps.manager??new BrowserManager({engine:DEFAULT_RUNTIME_SETTINGS.browserEngine,profileMode:DEFAULT_RUNTIME_SETTINGS.profileMode,homeUrl:DEFAULT_RUNTIME_SETTINGS.homeUrl,idleTimeoutMs:DEFAULT_RUNTIME_SETTINGS.idleTimeoutMinutes*60_000,maxConcurrentBrowsers:DEFAULT_RUNTIME_SETTINGS.maxConcurrentBrowsers}),directory=deps.directory??new WorkspaceDirectory(),agentDirectory=new BrowserAgentDirectory(),agents=new BrowserAgentService(manager,agentDirectory),overview=new BrowserOverviewService(manager,paseo=>directory.list(paseo),agentDirectory);
  if(!deps.manager)void manager.prepareBridge().catch(()=>{});
  let runtimeConfig:RuntimeSettingsValues={...DEFAULT_RUNTIME_SETTINGS};
  const applyRuntimeConfig=(values:RuntimeSettingsValues)=>{
   runtimeConfig=values;
-  manager.setRuntimeConfig?.({engine:values.browserEngine,profileMode:values.profileMode,homeUrl:values.homeUrl});
+  manager.setRuntimeConfig?.({engine:values.browserEngine,profileMode:values.profileMode,homeUrl:values.homeUrl,idleTimeoutMinutes:values.idleTimeoutMinutes,maxConcurrentBrowsers:values.maxConcurrentBrowsers});
  };
  const runtimeSettingsHandle=server.registerSettings(runtimeSettings);
  const readRuntimeConfig=async():Promise<RuntimeSettingsValues>=>{

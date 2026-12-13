@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, BrowserPage as Page, BrowserCDPSession, BrowserDialog as PageDialog, BrowserFrame, BrowserStorageState } from './browser-types';
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
-import { resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
+import { DEFAULT_RUNTIME_SETTINGS, resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
 import { maintainArtifacts } from './artifacts';
 import { readPageContent } from './reading';
@@ -61,7 +61,7 @@ type LiveSession={
  pages:Map<string,Page>;pageState:Map<string,PageState>;pendingPages:Map<Page,Promise<string>>;trackTail:Promise<void>;activeId:string|null;
  starting?:Promise<void>;loading?:Promise<void>;tail:Promise<void>;persistTail:Promise<void>;loaded:boolean;desiredRunning:boolean;settings:BrowserSettings;savedTabs:SavedTab[];
  frameTask?:Promise<BrowserFrameResult['frame']>;resizing?:Promise<void>;lastFrame?:NonNullable<BrowserFrameResult['frame']>;frameKey?:string;frameTabId?:string;
- leases:Map<string,Lease>;controlPending:boolean;manualOps:number;stopping:boolean;generation:number;epoch:number;health:BrowserHealth|null;uptimeStart:number|null;
+ leases:Map<string,Lease>;controlPending:boolean;manualOps:number;stopping:boolean;generation:number;epoch:number;health:BrowserHealth|null;uptimeStart:number|null;lastActiveAt:number;
  token:Buffer|null;sandbox:SandboxState|null;viewRevision:string;devicePreset:BrowserDevicePreset|'custom';deviceWidth:number;deviceHeight:number;pageCdp:Map<string,BrowserCDPSession>;viewers:Map<string,number>;dialog:BrowserDialog|null;dialogHandle?:PageDialog;pendingDialogs:Map<string,{snapshot:BrowserDialog;handle:PageDialog;watched?:boolean}>;dialogWaiters:Set<()=>void>;agentAvailability?:BrowserSession['agentAvailability'];
  /** dialogWatch: see dialog-watch.ts. watchedDialogs: the dialog it last saw open in each target; watched pending dialogs came from it. */
  dialogWatch?:DialogWatch;watchedDialogs:Map<string,WatchedDialog>;
@@ -77,7 +77,7 @@ type LiveSession={
 };
 /** budgets, now and powershell exist for tests: shorter limits, an injected clock for lease expiry and a stand-in for PowerShell (the Windows process check). */
 const BLANK_PAGE='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title></title>';
-export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
+export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;idleTimeoutMs?:number;maxConcurrentBrowsers?:number;maintenanceIntervalMs?:number;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
 const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:55,cache:80},balanced:{quality:75,cache:120},sharp:{quality:90,cache:180}};
@@ -121,6 +121,7 @@ export class BrowserManager{
  private sessions=new Map<string,LiveSession>();private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;private bootstrapToken:Buffer=randomBytes(32);
  private retired=new Set<string>();private retiring=new Map<string,Promise<void>>();
  private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;private engine:BrowserEngine;private profileMode:ProfileMode;private homeUrl:string;
+ private idleTimeoutMs:number;private maxConcurrentBrowsers:number;private maintenanceIntervalMs:number;private lastArtifactCleanAt=0;private sweepTask?:Promise<{hibernated:number;evicted:number}>;
  private maintenanceTimer?:ReturnType<typeof setInterval>;private restoring?:Promise<void>;
  private readonly budgets:Budgets;private readonly now:()=>number;private readonly powershell:PowerShell;
  /** Workspace directories from the daemon, for session.json: the bridge confines file uploads to them. */
@@ -152,12 +153,23 @@ export class BrowserManager{
   this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
   this.profileMode=options.profileMode??'shared';
   this.homeUrl=options.homeUrl??'';
+  this.idleTimeoutMs=Math.max(0,options.idleTimeoutMs??DEFAULT_RUNTIME_SETTINGS.idleTimeoutMinutes*60_000);
+  this.maxConcurrentBrowsers=Math.max(0,options.maxConcurrentBrowsers??DEFAULT_RUNTIME_SETTINGS.maxConcurrentBrowsers);
+  this.maintenanceIntervalMs=Math.max(50,options.maintenanceIntervalMs??60_000);
   this.budgets={...BUDGETS,...options.budgets};this.now=options.now??Date.now;this.powershell=options.powershell??powershell;
  }
- setRuntimeConfig(config:{engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string}):void{
+ setRuntimeConfig(config:{engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;idleTimeoutMinutes?:number;maxConcurrentBrowsers?:number}):void{
   if(config.engine)this.engine=config.engine;
   if(config.profileMode)this.profileMode=config.profileMode;
   if(config.homeUrl!==undefined)this.homeUrl=config.homeUrl;
+  let lifecycleChanged=false;
+  if(typeof config.idleTimeoutMinutes==='number'&&Number.isFinite(config.idleTimeoutMinutes)&&config.idleTimeoutMinutes>=0){
+   this.idleTimeoutMs=Math.round(config.idleTimeoutMinutes*60_000);lifecycleChanged=true;
+  }
+  if(typeof config.maxConcurrentBrowsers==='number'&&Number.isFinite(config.maxConcurrentBrowsers)&&config.maxConcurrentBrowsers>=0){
+   this.maxConcurrentBrowsers=Math.floor(config.maxConcurrentBrowsers);lifecycleChanged=true;
+  }
+  if(lifecycleChanged&&!this.disposed)void this.sweepIdleSessions().catch(()=>{});
  }
  /** Load the configured homepage (default Google); with no usable homepage the tab stays blank. */
  private async loadNewTabPage(session:LiveSession,page:Page,id:string):Promise<void>{
@@ -199,7 +211,50 @@ export class BrowserManager{
  downloadsDir(workspaceId:string):string{return path.join(this.dataRoot,safeId(workspaceId),'downloads');}
  private session(workspaceId:string,allowRetired=false):LiveSession{
   safeId(workspaceId);if(this.retired.has(workspaceId)&&!allowRetired)throw new Error(t('serverError.workspaceArchived'));let session=this.sessions.get(workspaceId);
-  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],forkedFrom:null,visitedHosts:new Set(),profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
+  if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,lastActiveAt:0,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],forkedFrom:null,visitedHosts:new Set(),profileOrigins:new Map(),artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
+ }
+ private touch(session:LiveSession):void{session.lastActiveAt=this.now();}
+ private isHibernated(session:LiveSession):boolean{return session.status==='idle'&&session.desiredRunning&&!session.starting&&!session.recoveryTimer;}
+ private isSessionProtected(session:LiveSession):boolean{return this.agentBusy(session)||this.viewerCount(session)>0||session.manualOps>0||Boolean(session.starting)||session.stopping;}
+ private async hibernateSession(session:LiveSession):Promise<boolean>{
+  if(this.disposed||session.status!=='running'||this.isSessionProtected(session))return false;
+  try{await this.stopSession(session,true);return true;}catch{return false;}
+ }
+ /** Hibernate least-recently-used idle browsers when running count exceeds maxConcurrentBrowsers. */
+ async enforceConcurrencyCap(excludeWorkspaceId?:string):Promise<number>{
+  if(this.disposed||this.maxConcurrentBrowsers<=0)return 0;
+  const active=[...this.sessions.values()].filter(s=>s.workspaceId!==excludeWorkspaceId&&!s.stopping&&(s.status==='running'||Boolean(s.starting)));
+  const limit=excludeWorkspaceId?this.maxConcurrentBrowsers-1:this.maxConcurrentBrowsers;
+  const excess=active.length-limit;
+  if(excess<=0)return 0;
+  const victims=active.filter(s=>s.status==='running'&&!this.isSessionProtected(s)).sort((a,b)=>a.lastActiveAt-b.lastActiveAt);
+  let evicted=0;
+  for(const victim of victims){
+   if(evicted>=excess||this.disposed)break;
+   if(await this.hibernateSession(victim))evicted++;
+  }
+  return evicted;
+ }
+ /** Hibernate idle running browsers past idleTimeoutMs, then enforce the LRU concurrency cap. */
+ async sweepIdleSessions():Promise<{hibernated:number;evicted:number}>{
+  if(this.disposed)return {hibernated:0,evicted:0};
+  if(this.sweepTask)return this.sweepTask;
+  this.sweepTask=(async()=>{
+   let hibernated=0;
+   if(this.idleTimeoutMs>0){
+    const now=this.now();
+    for(const session of [...this.sessions.values()]){
+     if(this.disposed)break;
+     if(session.status!=='running'||this.isSessionProtected(session))continue;
+     if(session.lastActiveAt>0&&now-session.lastActiveAt>=this.idleTimeoutMs){
+      if(await this.hibernateSession(session))hibernated++;
+     }
+    }
+   }
+   const evicted=await this.enforceConcurrencyCap();
+   return {hibernated,evicted};
+  })();
+  try{return await this.sweepTask;}finally{this.sweepTask=undefined;}
  }
  private activityPage(session:LiveSession,tabId:string|null):ActivityPage{
   const page=tabId?session.pages.get(tabId):undefined,info=tabId?session.pageState.get(tabId):undefined;
@@ -318,7 +373,14 @@ export class BrowserManager{
    await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});});
    const address=server.address();if(!address||typeof address==='string')throw new Error(t('serverError.controlStartFailed'));this.gateEndpoint=`http://127.0.0.1:${address.port}`;
    await this.atomicPrivate(this.gatePath,JSON.stringify({version:1,endpoint:this.gateEndpoint,token:this.bootstrapToken.toString('hex'),pid:process.pid})+'\n');
-   this.maintenanceTimer=setInterval(()=>{for(const session of this.sessions.values())void this.cleanArtifacts(session).catch(()=>{});},5*60_000);this.maintenanceTimer.unref?.();
+   this.lastArtifactCleanAt=this.now();
+   this.maintenanceTimer=setInterval(()=>{
+    void this.sweepIdleSessions().catch(()=>{});
+    if(this.now()-this.lastArtifactCleanAt>=5*60_000){
+     this.lastArtifactCleanAt=this.now();
+     for(const session of this.sessions.values())void this.cleanArtifacts(session).catch(()=>{});
+    }
+   },this.maintenanceIntervalMs);this.maintenanceTimer.unref?.();
   })();try{await this.gateStarting;}finally{this.gateStarting=undefined;}
  }
  /** A lease ends when its bridge process is gone or when it was not renewed in time, but never while a tab change it started still runs. */
@@ -373,7 +435,7 @@ export class BrowserManager{
    if(input.workspaceId!==session.workspaceId){reply(403,{error:t('serverError.forbidden')});return;}
    if(session.status!=='running'||session.stopping){reply(409,{error:t('serverError.notReady')});return;}
    if(!input.owner||typeof input.owner!=='string'||!Number.isInteger(input.pid)||input.pid!<=0){reply(400,{error:t('serverError.invalidOwner')});return;}
-   this.purgeLeases(session);const route=request.url;
+   this.purgeLeases(session);this.touch(session);const route=request.url;
    if(route==='/read'){this.notifyAgentActivity(session);reply(200,await this.read(session.workspaceId,readPageInputSchema.parse({...input,workspaceId:session.workspaceId}),'agent'));return;}
    if(route==='/diagnostics'){this.notifyAgentActivity(session);reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
    if(route==='/profile'){
@@ -681,7 +743,7 @@ export class BrowserManager{
     if(saved.active)activeId=id;
    }
    if(stopped())return;
-   if(activeId)session.activeId=activeId;session.status='running';session.uptimeStart=Date.now();session.epoch++;
+   if(activeId)session.activeId=activeId;session.status='running';session.uptimeStart=Date.now();this.touch(session);session.epoch++;
    const dlPage=this.activePage(session);
    if(dlPage&&!dlPage.isClosed()){
     try{
@@ -711,7 +773,6 @@ export class BrowserManager{
  async restore(validWorkspaceIds:string[]):Promise<void>{
   if(this.disposed)return;if(this.restoring)return this.restoring;const allowed=new Set(validWorkspaceIds.filter(id=>/^[A-Za-z0-9_-]{1,120}$/.test(id)));
   this.restoring=(async()=>{let entries;try{entries=await readdir(this.dataRoot,{withFileTypes:true});}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
-   const pending:LiveSession[]=[];
    for(const entry of entries){if(this.disposed)break;if(!entry.isDirectory()||entry.isSymbolicLink()||!allowed.has(entry.name)||this.retired.has(entry.name))continue;const session=this.session(entry.name);await this.load(session);
     // A session.json left by a crash, a kill or a reboot names ports anyone may hold now: it goes before an Agent bridge can
     // use it. Kept only while its recorded Chromium still runs (a killed plugin's orphan, stopped by archiving or orphan cleanup).
@@ -721,22 +782,24 @@ export class BrowserManager{
     // A browser left on nothing but the homepage has nothing to bring back: it starts again when someone uses it.
     const homeOnly=!session.savedTabs.length||session.savedTabs.every(tab=>tab.demo||!tab.url||tab.url==='about:blank'||this.isHomeUrl(tab.url));
     if(homeOnly){session.desiredRunning=false;await this.persist(session).catch(()=>{});continue;}
-    session.recoveryAttempts=session.recoveryAttempts.filter(time=>Date.now()-time<300_000);if(session.recoveryAttempts.length>=3){session.status='error';session.error=t('runtime.recentRecoveryLimit');continue;}
-    session.status='recovering';pending.push(session);
-   }
-   for(const session of pending){
-    if(this.disposed)break;if(this.retired.has(session.workspaceId)||!session.desiredRunning||session.status==='running'||session.starting||session.recoveryTimer)continue;
-    session.starting=this.boot(session,true);try{await session.starting;}catch(error){session.status='error';session.error=safeFailure(error);}finally{session.starting=undefined;}if((session.status as BrowserSession['status'])!=='running')this.scheduleRecovery(session);
+    // Lazy restore: keep savedTabs and desiredRunning in memory as hibernated until a viewer opens the panel or an Agent calls live_browser.
+    session.recoveryAttempts=session.recoveryAttempts.filter(time=>Date.now()-time<300_000);
    }
   })();try{await this.restoring;}finally{this.restoring=undefined;}
  }
  async start(workspaceId:string):Promise<BrowserSession>{
   const requireActive=()=>{if(this.disposed)throw new Error(t('serverError.pluginClosing'));if(this.retired.has(workspaceId))throw new Error(t('serverError.workspaceArchived'));};
-  requireActive();const session=this.session(workspaceId);await this.load(session);requireActive();session.desiredRunning=true;
+  requireActive();const session=this.session(workspaceId);await this.load(session);requireActive();session.desiredRunning=true;this.touch(session);
   if(session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;}
   if(session.starting)await session.starting;
-  else if(session.status!=='running'){session.recoveryAttempts=[];session.starting=(async()=>{if(session.child)await this.stopSession(session,true);try{await this.boot(session);}catch(error){session.status='error';session.error=safeFailure(error);await this.persist(session);throw error;}})();try{await session.starting;}finally{session.starting=undefined;}}
-  requireActive();await this.persist(session);return this.state(workspaceId);
+  else if(session.status!=='running'){
+   await this.enforceConcurrencyCap(workspaceId);
+   requireActive();
+   session.recoveryAttempts=[];
+   session.starting=(async()=>{if(session.child)await this.stopSession(session,true);try{await this.boot(session);}catch(error){session.status='error';session.error=safeFailure(error);await this.persist(session);throw error;}})();
+   try{await session.starting;}finally{session.starting=undefined;}
+  }
+  requireActive();this.touch(session);await this.persist(session);return this.state(workspaceId);
  }
  /** Lazy-starts a workspace browser on demand from an attached main Agent without overriding an already-running manual session. */
  async ensureStartedForAgent(workspaceId:string):Promise<{ok:true;workspaceId:string;mode:BrowserSession['mode'];metadataPath:string}>{
@@ -745,6 +808,7 @@ export class BrowserManager{
   const session=this.session(workspaceId);await this.load(session);
   const wasIdle=session.status==='idle'&&!session.starting;
   if(session.status!=='running')await this.start(workspaceId);
+  this.touch(session);
   if(wasIdle&&session.status==='running'&&session.mode!=='agent'){session.mode='agent';this.endInputStream(session);await this.persist(session);}
   this.notifyAgentActivity(session);
   return {ok:true,workspaceId,mode:session.mode,metadataPath:this.metadataPath(workspaceId)};
@@ -1317,10 +1381,10 @@ export class BrowserManager{
   // Titles and the viewport are read in parallel, each with its own time limit, so a page stuck in a script cannot hold up polling.
   const [tabs,size]=await Promise.all([Promise.all([...session.pages.entries()].filter(([,page])=>!page.isClosed()).map(async([id,page])=>{const title=await this.pageTitle(session,id,page),saved=session.pageState.get(id);if(saved)saved.title=title;return {id,title,url:withoutCredentials(page.url()),active:id===session.activeId,pinned:saved?.pinned??false};})),active&&!session.dialog?this.viewport(active,session):null]);
   const selected=tabs.find(tab=>tab.active);if(size){session.width=size.width;session.height=size.height;}
-  return {workspaceId,status:session.status,title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,profileName:this.effectiveProfileName(session),forkedFrom:session.forkedFrom,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
+  return {workspaceId,status:session.status,hibernated:this.isHibernated(session),title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,profileName:this.effectiveProfileName(session),forkedFrom:session.forkedFrom,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
  }
  async frame(workspaceId:string,after?:string|null,quality:BrowserFrameQuality='balanced',options:FrameLimits&{sessionRevision?:string;viewerId?:string}={}):Promise<BrowserFrameResult>{
-  const session=this.session(workspaceId);if(options.viewerId){session.viewers.set(options.viewerId,this.now());if(session.viewers.size>200)this.viewerCount(session);if(session.viewers.size>200)session.viewers.delete(session.viewers.keys().next().value!);}if(session.resizing)await session.resizing.catch(()=>{});await this.syncPages(session);const page=this.activePage(session);if(session.status!=='running'||!page||session.dialog)return this.frameResult(workspaceId,null,options.sessionRevision);await this.refreshDocumentRevision(session,page);
+  const session=this.session(workspaceId);if(options.viewerId){session.viewers.set(options.viewerId,this.now());if(session.status==='running')this.touch(session);if(session.viewers.size>200)this.viewerCount(session);if(session.viewers.size>200)session.viewers.delete(session.viewers.keys().next().value!);}if(session.resizing)await session.resizing.catch(()=>{});await this.syncPages(session);const page=this.activePage(session);if(session.status!=='running'||!page||session.dialog)return this.frameResult(workspaceId,null,options.sessionRevision);this.touch(session);await this.refreshDocumentRevision(session,page);
   const choice=FRAME_QUALITY[quality],limits={maxWidth:options.maxWidth,maxHeight:options.maxHeight},key=`${quality}:${frameScale({width:session.width,height:session.height},limits)}`;
   if(!session.frameTask){session.frameTask=(async()=>{if(session.lastFrame&&session.frameKey===key&&session.frameTabId===session.activeId&&session.lastFrame.viewRevision===session.viewRevision&&Date.now()-session.lastFrame.capturedAt<choice.cache)return session.lastFrame;
    const tabId=session.activeId!,commits=session.pageState.get(tabId)?.commits;let viewRevision=session.viewRevision,inputScope=this.inputScope(session),documentScope=this.documentScope(session);
@@ -1375,6 +1439,7 @@ export class BrowserManager{
    if(closed||signal.aborted||this.disposed)return;
    if(options.viewerId)session.viewers.set(options.viewerId,this.now());
    if(session.status!=='running'||session.activeId!==tabId||session.dialog)return;
+   this.touch(session);
    const viewRevision=session.viewRevision;
    const inputScope=this.inputScope(session);
    const documentScope=this.documentScope(session);
@@ -1414,6 +1479,7 @@ export class BrowserManager{
     if(options.viewerId)session.viewers.set(options.viewerId,this.now());
     await this.load(session);
     if(session.status!=='running'||!session.context||session.dialog){await detach();return;}
+    if(options.viewerId)this.touch(session);
     await this.syncPages(session);
     const page=this.activePage(session),tabId=session.activeId;
     if(!page||!tabId||page.isClosed()){await detach();return;}
@@ -1489,7 +1555,7 @@ export class BrowserManager{
   if(action.kind==='takeover')return this.takeover(workspaceId,action,target);
   // The panel's port entry is resolved to an address by the plugin entry (index.server.ts); a bare port opens nothing here.
   if(action.kind==='openPort')throw new Error(t('serverError.portNotListed',{port:action.port}));
-  const session=this.session(workspaceId);await this.load(session);
+  const session=this.session(workspaceId);await this.load(session);if(action.kind!=='stop')this.touch(session);
   // Stopping or restarting ends the browser itself, so it never queues behind a page call that does not return.
   const lifecycle=action.kind==='stop'||action.kind==='restart'||action.kind==='handleDialog'||action.kind==='mode';
   const run=async()=>{
@@ -1513,7 +1579,7 @@ export class BrowserManager{
   * dialog, a tab change or a new document ends the stream: input queued for the old page is refused, never replayed.
   */
  async input(workspaceId:string,request:BrowserInputRequest):Promise<BrowserInputResult>{
-  const session=this.session(workspaceId);await this.load(session);
+  const session=this.session(workspaceId);await this.load(session);this.touch(session);
   // dispatching: an event is with the page right now; a dialog that opens then holds that event (pending), not the rest.
   let applied=0,dispatching=false;
   const reply=async(status:BrowserInputResult['status'],continuation:string|null=null,pending=false):Promise<BrowserInputResult>=>({status,applied,continuation,pending,session:await this.state(workspaceId)});
@@ -1669,7 +1735,7 @@ export class BrowserManager{
    }finally{session.manualOps--;}
  }
  async read(workspaceId:string,input:Omit<BrowserReadInput,'workspaceId'>,source:BrowserActivity['source']='manual'):Promise<BrowserReading>{
-  const session=this.session(workspaceId),tabId=input.tabId??session.activeId,activityId=session.activity.start(source,'browser_read_page',this.activityPage(session,tabId));
+  const session=this.session(workspaceId),tabId=input.tabId??session.activeId,activityId=session.activity.start(source,'browser_read_page',this.activityPage(session,tabId));this.touch(session);
   try{const result=await this.performRead(workspaceId,input);await this.finishActivity(session,activityId,false,tabId);return result;}
   catch(error){await this.finishActivity(session,activityId,true,tabId);throw error;}
  }
@@ -1677,7 +1743,7 @@ export class BrowserManager{
   const session=this.session(workspaceId);if(session.status!=='running')throw new Error(t('serverError.startFirst'));await this.syncPages(session);const parsed=readPageInputSchema.parse({...input,workspaceId});const page=parsed.tabId?this.requirePage(session,parsed.tabId):this.activePage(session);if(!page)throw new Error(t('serverError.noReadableTab'));const id=this.pageId(session,page)!;return readPageContent(page,id,parsed,this.runtimeRoot,this.budgets.pageReadMs);
  }
  async diagnostics(workspaceId:string,source:BrowserActivity['source']='manual'):Promise<BrowserDiagnostics>{
-  const session=this.session(workspaceId),tabId=session.activeId,activityId=session.activity.start(source,'browser_diagnostics',this.activityPage(session,tabId));
+  const session=this.session(workspaceId),tabId=session.activeId,activityId=session.activity.start(source,'browser_diagnostics',this.activityPage(session,tabId));this.touch(session);
   try{const result=await this.performDiagnostics(workspaceId);await this.finishActivity(session,activityId,false,tabId);result.session.activity=session.activity.snapshot();return result;}
   catch(error){await this.finishActivity(session,activityId,true,tabId);throw error;}
  }

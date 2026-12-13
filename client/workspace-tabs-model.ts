@@ -197,7 +197,7 @@ export function contributeWorkspaceBrowserAutomation(client: ClientWithWorkspace
     const browserTabs = tabs.filter((tab) => isBrowserPanelId(tab.panelId));
     if (!browserTabs.length || typeof client.rpc !== 'function') return;
     void client.rpc(stateRpc, { workspaceId }).then((session) => {
-      if (stopped || session.status === 'running' || session.status === 'starting' || session.status === 'recovering') return;
+      if (stopped || session.status === 'running' || session.status === 'starting' || session.status === 'recovering' || session.hibernated) return;
       for (const tab of browserTabs) layout.close?.(tab.id);
     }, () => {});
   };

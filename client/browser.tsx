@@ -286,6 +286,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const streamActiveRef = useRef(false);
   const streamLastFrameAtRef = useRef(0);
   const autoTakeoverInFlight = useRef(false);
+  const autoWakeAttemptedRef = useRef(false);
+  const manualStoppedRef = useRef(false);
   const appActiveRef = useRef(appActive);
   appActiveRef.current = appActive;
   const colors = theme.colors;
@@ -397,6 +399,11 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const refreshRef = useRef(refreshFrame);
   refreshRef.current = refreshFrame;
 
+  useEffect(() => {
+    autoWakeAttemptedRef.current = false;
+    manualStoppedRef.current = false;
+  }, [workspaceId]);
+
   // Metadata polling also observes dialogs while a page action is waiting for a response.
   // Keep idle/starting/error views in sync with another device and refresh immediately on foreground return.
   useEffect(() => {
@@ -408,6 +415,13 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
         const value = await stateMutation.mutateAsync();
         if (cancelled || !alive.current) return;
         updateSession(value);
+        if (value.status === 'running') {
+          autoWakeAttemptedRef.current = false;
+          manualStoppedRef.current = false;
+        } else if (value.status === 'idle' && value.hibernated && !manualStoppedRef.current && !autoWakeAttemptedRef.current && !actionBusyRef.current) {
+          autoWakeAttemptedRef.current = true;
+          void startBrowserRef.current();
+        }
         if (!paused && (value.status === 'running' || value.status === 'recovering')) void refreshRef.current();
       } catch (failure) { if (!cancelled && alive.current) { clearFrame(); frameCache.clearHost(host.id); setError(errorMessage(failure)); } }
       if (!cancelled) timer = setTimeout(sync, sessionRef.current?.status === 'starting' || sessionRef.current?.dialog ? 1000 : 3000);
@@ -492,6 +506,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
 
   async function perform(action: BrowserAction, label = t("browserUi.working"), capturedTarget?: BrowserTarget | null) {
     if (actionBusyRef.current || !alive.current) return false;
+    if (action.kind === 'stop') manualStoppedRef.current = true;
     const request = bindInput(action, capturedTarget === undefined ? displayedRef.current : capturedTarget);
     if (!request) { setError(t("browserUi.theViewIsUpdatingTryAgainShortly")); void refreshFrame(true); return false; }
     // Typing that is still waiting goes first: it was made before this command.
@@ -522,6 +537,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
 
   async function startBrowser() {
     if (actionBusyRef.current) return;
+    manualStoppedRef.current = false;
     actionBusyRef.current = true; setBusy(t("browserUi.startingTheBrowser")); setBusyKind('other'); setError(null); setFrameError(null);
     try {
       const value = await startMutation.mutateAsync();
@@ -530,6 +546,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     } catch (failure) { if (alive.current) setError(errorMessage(failure)); }
     finally { actionBusyRef.current = false; if (alive.current) setBusy(null); }
   }
+  const startBrowserRef = useRef(startBrowser);
+  startBrowserRef.current = startBrowser;
 
   async function openAgent() {
     if (actionBusyRef.current) return;

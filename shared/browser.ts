@@ -28,6 +28,7 @@ export const sessionSchema = z.object({
   agentAvailability:z.enum(['available','unavailable','unknown']).optional(),
   profileName:z.string().optional(),
   forkedFrom:z.string().nullable().optional(),
+  hibernated:z.boolean().optional(),
 });
 // cwd is no longer sent (0.9.2); it stays optional so a client still parses an older server's reply.
 export const workspaceSchema = z.object({id:workspaceIdSchema,title:z.string(),cwd:z.string().optional(),projectId:z.string().nullable().optional(),projectTitle:z.string().optional()});
