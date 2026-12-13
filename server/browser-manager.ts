@@ -28,7 +28,8 @@ import { normalizeNavigationUrl, restorableUrl, withoutCredentials } from './nav
 import { ensurePrivateDirectory, readPrivateJson } from './private-files';
 import { watchDialogs, type DialogWatch, type WatchedDialog } from './dialog-watch';
 import { isBrowserCommandLine, ownedCommandLineScript, powershell, type PowerShell } from './windows-process';
-import { BATCH_ALLOWED_TOOLS, FILE_TOOLS, InProcessMcpHost, READONLY_TOOLS, RESPONSE_PARTS, UNSAFE_TOOLS, WRITE_TOOLS, applySnapshotFilter, createWorkspaceScopedContext, extractResultText, extractSnapshotFilter, getLiveToolCatalog, normalizeMcpToolArgs, type McpToolResult } from './inprocess-mcp';
+import { runBatch, validateBatch } from './mcp-steps';
+import { BATCH_ALLOWED_TOOLS, FILE_TOOLS, InProcessMcpHost, READONLY_TOOLS, RESPONSE_PARTS, UNSAFE_TOOLS, WRITE_TOOLS, applySnapshotFilter, createWorkspaceScopedContext, extractSnapshotFilter, getLiveToolCatalog, normalizeMcpToolArgs, type McpToolResult } from './inprocess-mcp';
 
 export { normalizeNavigationUrl } from './navigation';
 type PlaywrightRuntime={chromium:{connectOverCDP(endpoint:string,options?:{timeout?:number}):Promise<Browser>;executablePath():string}};
@@ -36,7 +37,7 @@ type PlaywrightRuntime={chromium:{connectOverCDP(endpoint:string,options?:{timeo
  * expiresAt: revoked when not renewed in time. operation: an Agent tab change in progress; the lease outlives it.
  * sensitive: a read that can carry what the user types or sends while in control (see MANUAL_REFUSED_READS).
  */
-type Lease={id:string;owner:string;pid:number;write:boolean;sensitive:boolean;targetId:string|null;epoch:number;activityId:string;activityTargetId:string|null;expiresAt:number;operation?:Promise<void>};
+type Lease={id:string;owner:string;pid:number;write:boolean;sensitive:boolean;interrupted?:boolean;targetId:string|null;epoch:number;activityId:string;activityTargetId:string|null;expiresAt:number;operation?:Promise<void>};
 /** The Chromium that is running: whether its sandbox is on, and why not. */
 type SandboxState={enabled:boolean;mode:SandboxMode;fallbackReason?:string};
 type SavedTab={url:string;demo:boolean;pinned:boolean;active:boolean};
@@ -54,7 +55,7 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;profileName?:string;reload?:boolean;filename?:string;destRelativePath?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string;name?:string;arguments?:Record<string,unknown>;holdId?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;output?:unknown;profileName?:string;reload?:boolean;filename?:string;destRelativePath?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string;name?:string;arguments?:Record<string,unknown>;holdId?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
 type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string;forkedFrom?:string|null};
 /** One shared native Chromium instance per named profile (e.g. "default"). Multiple workspaces share it via isolated tab groups. */
@@ -551,7 +552,7 @@ export class BrowserManager{
    }
    if(route==='/validate'){
     const lease=input.leaseId?session.leases.get(input.leaseId):undefined;if(!lease||lease.owner!==input.owner)throw new Error(t('serverError.leaseExpired'));
-    if(lease.write&&session.mode!=='agent')throw new Error(t('serverError.manualStoppedWrite'));
+    if(lease.write&&(lease.interrupted||session.mode!=='agent'))throw new Error(t('serverError.manualStoppedWrite'));
     if(lease.sensitive&&session.mode!=='agent')throw new Error(MANUAL_READ());
     if(input.url!==undefined&&typeof input.url!=='string')throw new Error(t('navigation.invalidAddress'));
     const url=input.url!==undefined?normalizeNavigationUrl(input.url):undefined;
@@ -630,6 +631,14 @@ export class BrowserManager{
   if(activeIdx<0)throw new Error(t('serverError.targetClosed'));
   await host.selectTabIndex(activeIdx,this.budgets.mcpInternalMs);
  }
+ private checkBatchLease(session:LiveSession,lease:Lease):void{
+  if(session.mode!=='agent'||lease.interrupted)throw new Error(t('serverError.manualStoppedWrite'));
+  this.purgeLeases(session);
+  if(session.leases.get(lease.id)!==lease||session.stopping)throw new Error(t('serverError.leaseExpired'));
+  if(!lease.targetId||session.activeId!==lease.targetId||session.epoch!==lease.epoch)throw new Error(t('bridge.tabsChanged'));
+  this.requirePage(session,lease.targetId);
+  lease.expiresAt=this.now()+this.budgets.leaseTtlMs;
+ }
  private async handleInProcessMcpCall(session:LiveSession,input:ControlInput):Promise<McpToolResult>{
   const name=typeof input.name==='string'?input.name:'';
   const args=(input.arguments&&typeof input.arguments==='object'&&!Array.isArray(input.arguments))?input.arguments:{};
@@ -668,61 +677,42 @@ export class BrowserManager{
     return textOut(await this.manageDownloads(session.workspaceId,{action:dlAction,filename:typeof args.filename==='string'?args.filename:undefined,destRelativePath:typeof args.destRelativePath==='string'?args.destRelativePath:undefined},'agent'));
    }
    if(name==='browser_batch'){
-    const steps=args.steps;
-    if(!Array.isArray(steps)||steps.length<1||steps.length>30)return failOut(t('bridge.batchInvalid'));
-    for(const step of steps){
-     if(!step||typeof step!=='object'||typeof (step as Record<string,unknown>).tool!=='string'||!BATCH_ALLOWED_TOOLS.has((step as Record<string,unknown>).tool as string))return failOut(t('bridge.batchUnsupportedTool',{name:String((step as Record<string,unknown>)?.tool)}));
-     const sArgs=(step as Record<string,unknown>).arguments;
-     if(sArgs!==undefined&&(typeof sArgs!=='object'||sArgs===null||Array.isArray(sArgs)))return failOut(t('bridge.batchInvalid'));
-    }
+    validateBatch(args,BATCH_ALLOWED_TOOLS,t('bridge.batchInvalid'),name=>t('bridge.batchUnsupportedTool',{name}));
     if(session.mode!=='agent')return failOut(t('serverError.manualWrite'));
     if(this.agentBusy(session)||session.manualOps>0)return failOut(t('serverError.otherOperation'));
-    const stopOnError=args.stopOnError!==false;
     const lease:Lease={id:randomUUID(),owner,pid,write:true,sensitive:false,targetId:session.activeId,epoch:session.epoch,activityId:'',activityTargetId:session.activeId,expiresAt:this.now()+this.budgets.leaseTtlMs};
     lease.activityId=session.activity.start('agent','browser_batch',this.activityPage(session,session.activeId));
     this.endInputStream(session);
     session.leases.set(lease.id,lease);
     this.notifyAgentActivity(session);
-    let failedAny=false;
+    let failedAny=true;
     try{
      const host=this.ensureMcpHost(session);
      await this.selectActiveTabInMcp(session,host);
-     const results:Array<{index:number;tool:string;ok:boolean;output:string}>=[];
-     for(let index=0;index<steps.length;index++){
-      if(session.mode!=='agent')throw new Error(t('serverError.manualStoppedWrite'));
-      lease.expiresAt=this.now()+this.budgets.leaseTtlMs;
-      const step=steps[index] as {tool:string;arguments?:Record<string,unknown>;delayMs?:number};
-      let stepArgs=normalizeMcpToolArgs(step.tool,step.arguments);
-      let stepSnapOpts=null;
-      if(step.tool==='browser_snapshot'){
-       const extracted=extractSnapshotFilter(stepArgs);
-       stepArgs=extracted.forwarded;stepSnapOpts=extracted.snapshotOpts;
+     const result=await runBatch(args,async(tool,input)=>{
+      this.checkBatchLease(session,lease);
+      let forwarded=normalizeMcpToolArgs(tool,input);
+      if(tool==='browser_read_page'){
+       const parsed=readPageInputSchema.safeParse({...forwarded,workspaceId:session.workspaceId});
+       if(!parsed.success)return failOut(parsed.error.message);
+       if(parsed.data.tabId!==undefined&&parsed.data.tabId!==lease.targetId)return failOut(t('bridge.tabsChanged'));
+       try{
+        const tabId=lease.targetId!;
+        const reading=await readPageContent(this.requirePage(session,tabId),tabId,parsed.data,this.runtimeRoot,this.budgets.pageReadMs);
+        return textOut(reading);
+       }catch(error){return failOut(withoutAddresses(error));}
       }
-      if(step.tool==='browser_navigate'){
-       if(typeof stepArgs.url!=='string')throw new Error(t('navigation.invalidAddress'));
-       stepArgs={...stepArgs,url:normalizeNavigationUrl(stepArgs.url)};
+      if(tool==='browser_navigate'){
+       if(typeof forwarded.url!=='string')throw new Error(t('navigation.invalidAddress'));
+       forwarded={...forwarded,url:normalizeNavigationUrl(forwarded.url)};
       }
-      const rawStep=await host.callTool(step.tool,stepArgs,this.budgets.mcpCallMs);
-      const stepRes=stepSnapOpts&&rawStep.isError!==true?applySnapshotFilter(rawStep,stepSnapOpts):rawStep;
-      const ok=stepRes.isError!==true;
-      const rawText=extractResultText(stepRes);
-      results.push({index,tool:step.tool,ok,output:rawText.length>4000?rawText.slice(0,4000)+'…':rawText});
-      if(!ok){failedAny=true;if(stopOnError)break;}
-      const delay=typeof step.delayMs==='number'&&Number.isFinite(step.delayMs)?Math.max(0,Math.min(10000,Math.floor(step.delayMs))):0;
-      if(delay>0)await sleep(delay);
-     }
-     let finalSnapshotText:string|undefined;
-     const wantsFinal=args.finalSnapshot===true||(args.finalSnapshot&&typeof args.finalSnapshot==='object'&&!Array.isArray(args.finalSnapshot));
-     if(wantsFinal&&!(failedAny&&stopOnError)){
-      if(session.mode!=='agent')throw new Error(t('serverError.manualStoppedWrite'));
-      lease.expiresAt=this.now()+this.budgets.leaseTtlMs;
-      const snap=await host.callTool('browser_snapshot',{},this.budgets.mcpCallMs);
-      const finalOpts=typeof args.finalSnapshot==='object'?extractSnapshotFilter(args.finalSnapshot as Record<string,unknown>).snapshotOpts:null;
-      const filteredSnap=finalOpts&&snap.isError!==true?applySnapshotFilter(snap,finalOpts):snap;
-      finalSnapshotText=extractResultText(filteredSnap);
-     }
-     const payload={ok:!failedAny,completedSteps:results.length,totalSteps:steps.length,steps:results,...(finalSnapshotText!==undefined?{finalSnapshot:finalSnapshotText}:{})};
-     return {...(failedAny?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(payload,null,2)}]};
+      const {forwarded:stepArgs,snapshotOpts}=tool==='browser_snapshot'?extractSnapshotFilter(forwarded):{forwarded,snapshotOpts:null};
+      const raw=await host.callTool(tool,stepArgs,this.budgets.mcpCallMs);
+      return snapshotOpts&&!raw.isError?applySnapshotFilter(raw,snapshotOpts):raw;
+     });
+     this.checkBatchLease(session,lease);
+     failedAny=result.isError===true;
+     return result;
     }finally{
      session.lastFrame=undefined;
      this.endInputStream(session);
@@ -776,7 +766,7 @@ export class BrowserManager{
    let failed=false;
    try{
     if(name==='browser_tabs'){
-     const tabRes=await this.changeTabs(session,lease,{action:tabAction,tabId,url:args.url});
+     const tabRes=await this.changeTabs(session,lease,{action:tabAction,tabId,url:args.url,output:args.output});
      return textOut(tabRes);
     }
     const host=this.ensureMcpHost(session);
@@ -844,7 +834,11 @@ export class BrowserManager{
    else{if(session.pageState.get(tabId)?.pinned)throw new Error(t('serverError.pinnedPanel'));await page.close();if(!session.pages.size){const created=await this.createOwnedPage(session);session.activeId=await this.trackPage(session,created);await this.loadNewTabPage(session,created,session.activeId);}}
   }else if(input.action!=='list')throw new Error(t('serverError.unsupportedTabAction'));
   if(lease.activityTargetId&&session.pages.has(lease.activityTargetId))session.activity.update(lease.activityId,this.activityPage(session,lease.activityTargetId),input.action);
-  session.lastFrame=undefined;session.health=null;await this.persist(session);return {tabs:await this.targets(session),session:await this.state(session.workspaceId)};
+  session.lastFrame=undefined;session.health=null;await this.persist(session);
+  const state=await this.state(session.workspaceId);
+  const tabs=state.tabs.map((tab,index)=>({...tab,index}));
+  const {activeTabId,title,url,mode,profileName,width,height}=state;
+  return {tabs,session:input.output==='full'?state:{activeTabId,title,url,mode,profileName,width,height}};
  }
  private pageId(session:LiveSession,page:Page):string|null{for(const[id,item]of session.pages)if(item===page)return id;return null;}
  private requirePage(session:LiveSession,id:string):Page{const page=session.pages.get(id);if(!page||page.isClosed())throw new Error(t('serverError.tabMissing'));return page;}
@@ -1980,7 +1974,7 @@ export class BrowserManager{
   const confirmed=target.documentScope?target.documentScope===this.documentScope(session):target.inputScope?target.inputScope===this.inputScope(session):target.viewRevision===session.viewRevision;
   if(!confirmed)throw new Error(STALE_CONFIRMATION());
   const place=()=>this.documentScope(session),expected=place();
-  if(session.mode!=='manual'){this.endInputStream(session);session.mode='manual';await this.persist(session);}
+  if(session.mode!=='manual'){this.changeMode(session,'manual');await this.persist(session);}
   const deadline=Date.now()+this.budgets.takeoverWaitMs;
   while(this.agentBusy(session)){if(Date.now()>=deadline)throw new Error(t('serverError.takeoverBusy'));await sleep(100);}
   await this.syncPages(session);const current=this.activePage(session);if(current)await this.refreshDocumentRevision(session,current);
@@ -1988,9 +1982,16 @@ export class BrowserManager{
   const context=this.manualContext(session);
   return this.action(workspaceId,action.then,{tabId:context.activeId!,viewRevision:context.viewRevision,...(context.inputScope?{inputScope:context.inputScope}:{})});
  }
+ private changeMode(session:LiveSession,mode:LiveSession['mode']):void{
+  if(session.mode===mode)return;
+  // A quick handoff back to Agent must not restart a partially executed batch.
+  if(mode==='manual')for(const lease of session.leases.values())if(lease.write)lease.interrupted=true;
+  this.endInputStream(session);
+  session.mode=mode;
+ }
  private async performAction(workspaceId:string,action:BrowserAction,originalTarget?:string|null,target?:BrowserTarget):Promise<BrowserSession>{
   const session=this.session(workspaceId);await this.load(session);
-   if(action.kind==='mode'){if(session.mode!==action.mode)this.endInputStream(session);session.mode=action.mode;await this.persist(session);return this.state(workspaceId);}
+   if(action.kind==='mode'){this.changeMode(session,action.mode);await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='settings'){session.settings=browserSettingsSchema.parse({...session.settings,...action.settings});if(!session.settings.autoRecover&&session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;session.status='error';}await this.persist(session);return this.state(workspaceId);}
    if(action.kind==='cleanup'){await this.cleanArtifacts(session);return this.state(workspaceId);}
    if(action.kind==='fitStage'){

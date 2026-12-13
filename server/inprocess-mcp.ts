@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { clickTarget } from './mcp-steps';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -62,7 +63,26 @@ export const BATCH_ALLOWED_TOOLS = new Set([
   'browser_evaluate',
   'browser_snapshot',
   'browser_take_screenshot',
+  'browser_resize',
+  'browser_emulate_media',
+  'browser_read_page',
 ]);
+
+export const CLICK_TARGET = {
+  description: 'Snapshot ref, unique selector or exact accessible {role, name}. Multiple matches fail.',
+  anyOf: [
+    { type: 'string' },
+    {
+      type: 'object',
+      properties: { role: { type: 'string', pattern: '^[a-z]+$' }, name: { type: 'string', minLength: 1 } },
+      required: ['role', 'name'],
+      additionalProperties: false,
+    },
+  ],
+};
+
+export const OUTPUT_MODE = { type: 'string', enum: ['compact', 'full'], default: 'compact' };
+export const TABS_DESCRIPTION = 'List, create, select or close workspace tabs. Prefer stable tabId from list. Returns tabs and basic session state. Set output to full for activity, settings and diagnostics.';
 
 export const SNAPSHOT_FILTER_PROPERTIES = {
   interactiveOnly: {
@@ -137,7 +157,7 @@ export const EXTRA_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'browser_batch',
-    description: 'Execute an ordered sequence of shared-browser steps in one tool call while re-validating lease and manual takeover before every step. Stops immediately on takeover or error (unless stopOnError is false). Set finalSnapshot to true or a filter object ({interactiveOnly, filter, maxLines}) to capture a browser_snapshot at the end.',
+    description: 'Run 1–30 ordered steps on the current tab. Use browser_click with target {role, name} for an exact unique match, then browser_wait_for with text or textGone. Manual takeover always stops execution. Compact output keeps observations, errors and the last result. Set output to full for intermediate action text. finalSnapshot accepts true or {interactiveOnly, filter, maxLines}.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -157,6 +177,12 @@ export const EXTRA_TOOLS: McpToolDefinition[] = [
           },
         },
         stopOnError: { type: 'boolean', default: true },
+        output: OUTPUT_MODE,
+        returnLastScreenshot: {
+          type: 'boolean',
+          default: false,
+          description: 'Attach the last browser_take_screenshot image, even if followed by other steps. Omit filename on that step.',
+        },
         finalSnapshot: {
           anyOf: [
             { type: 'boolean' },
@@ -215,6 +241,7 @@ export function normalizeMcpToolArgs(name: string, rawArgs: Record<string, unkno
     input.target = input.ref;
     delete input.ref;
   }
+  if (name === 'browser_click') input.target = clickTarget(input.target);
   if (name === 'browser_drag') {
     if (typeof input.startRef === 'string' && input.startTarget === undefined) {
       input.startTarget = input.startRef;
@@ -327,16 +354,21 @@ export function decorateToolCatalog(rawTools: McpToolDefinition[]): McpToolDefin
           },
         };
       }
+      if (tool.name === 'browser_click') {
+        const props = (tool.inputSchema?.properties as Record<string, unknown>) ?? {};
+        return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...props, target: CLICK_TARGET } } };
+      }
       if (tool.name === 'browser_tabs') {
         const props = ((tool.inputSchema?.properties as Record<string, unknown>) ?? {});
         return {
           ...tool,
-          description: 'List, create, select or close shared tabs. Prefer stable tabId from list for select/close. Index refers to the last listed snapshot; closed targets fail rather than selecting another page.',
+          description: TABS_DESCRIPTION,
           inputSchema: {
             ...tool.inputSchema,
             properties: {
               ...props,
               tabId: { type: 'string', description: 'Stable tab ID from browser_tabs list; preferred over index' },
+              output: OUTPUT_MODE,
             },
           },
         };

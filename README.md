@@ -72,6 +72,27 @@ Open **⋯ → Diagnostics** in the browser view to confirm Chromium, agent tool
 3. Agents talk to `live_browser`, a small bridge in front of Playwright MCP. The bridge allows a fixed list of tools, applies manual takeover, refuses request headers and bodies, keeps uploads inside the workspace folder, and routes navigation through the same address rules as the panel.
 4. Until an agent calls a browser tool, the bridge answers MCP discovery and listing itself, so starting an agent never starts a browser.
 
+### Repeatable browser checks
+
+Use `browser_batch` for up to 30 known steps on the active tab. This example opens a preview, waits for the result and returns both the text and the screenshot in one response.
+
+```json
+{
+  "steps": [
+    {"tool": "browser_click", "arguments": {"target": {"role": "button", "name": "Preview"}}},
+    {"tool": "browser_wait_for", "arguments": {"text": "Preview ready"}},
+    {"tool": "browser_read_page", "arguments": {"mode": "visible", "selector": "main", "maxChars": 1200}},
+    {"tool": "browser_take_screenshot", "arguments": {"scale": "css"}}
+  ],
+  "returnLastScreenshot": true
+}
+```
+
+- `browser_click.target` accepts a snapshot ref, a unique selector or an exact accessible role and name. Ambiguous matches fail. For dynamic choices, inspect the current controls with `browser_find` or a filtered `finalSnapshot`.
+- `browser_resize` and `browser_emulate_media` work inside batches. To compare layouts, record the starting size from `browser_tabs({action:"list"})`, check each size and restore it at the end. Leave `filename` off the last screenshot to return it inline. Later steps can still reset the viewport or theme.
+- Both `browser_tabs` and `browser_batch` default to compact replies. Pass `output:"full"` for the complete session or intermediate action text. Batch steps report a zero-based index, tool and status. Text over 4,000 characters is marked as truncated. The reader keeps its own `maxChars` limit and returns intact JSON.
+- A failed step stops the batch by default. `stopOnError:false` lets later steps run after ordinary tool errors. Manual takeover always cancels pending steps. Check what already ran before retrying, including any planned restore steps.
+
 ## Settings
 
 **Settings → Plugins → Live Browser → Runtime & agents**

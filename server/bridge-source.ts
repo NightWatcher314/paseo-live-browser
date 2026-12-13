@@ -1,6 +1,8 @@
 import { t } from '../shared/text';
 import { bridgeBudgets, BUDGETS } from './budgets';
 import { MCP_ENVIRONMENT } from './runtime';
+import { BATCH_ALLOWED_TOOLS, CLICK_TARGET, EXTRA_TOOLS, OUTPUT_MODE, SNAPSHOT_FILTER_PROPERTIES, TABS_DESCRIPTION } from './inprocess-mcp';
+import { clickTarget, runBatch, validateBatch } from './mcp-steps';
 
 /**
  * The MCP bridge an Agent runs, written into the plugin's data directory so plugin bundling need not retain source files.
@@ -285,20 +287,16 @@ const fileTools=new Set(['browser_file_upload','browser_drop']);
 const responseParts=new Set(['response-headers','response-body']);
 // Arbitrary Node.js in the Playwright MCP process is not a browsing tool: it would outlive manual takeover and act as the daemon user.
 const unsafeTools=new Set(['browser_run_code_unsafe','browser_run_code']);
-const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for multi-step sequences, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console: inspect with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
-const batchAllowedTools=new Set(['browser_navigate','browser_navigate_back','browser_click','browser_type','browser_fill_form','browser_press_key','browser_select_option','browser_hover','browser_find','browser_wait_for','browser_evaluate','browser_snapshot','browser_take_screenshot']);
-const snapshotFilterProperties={
- interactiveOnly:{type:'boolean',description:'Keep only interactive controls (button, link, textbox, checkbox, radio, combobox, tab, menuitem, etc.) and drop wrapper noise.'},
- filter:{type:'string',maxLength:200,description:'Case-insensitive substring filter over snapshot lines (keeps matching lines with their refs).'},
- maxLines:{type:'integer',minimum:10,maximum:2000,description:'Optional maximum number of YAML snapshot lines to return.'},
-};
-const extraTools=[
- {name:'browser_read_page',description:'Read the current or explicit shared tab as clean article Markdown or visible text, optionally filtered by literal text. No navigation or modification. Reports truncation and extraction method.',inputSchema:{type:'object',properties:{tabId:{type:'string'},mode:{type:'string',enum:['article','visible'],default:'article'},selector:{type:'string',maxLength:500},query:{type:'string',maxLength:200},maxChars:{type:'integer',minimum:500,maximum:60000,default:16000}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
- {name:'browser_diagnostics',description:'Inspect shared browser/runtime and visible network/login signals. Does not navigate, refresh or expose cookies. Accessible pages do not prove successful authentication.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
- {name:'browser_profile',description:'Inspect, switch, or fork the host-level browser profile bound to this workspace. Workspaces share the "default" profile automatically unless switched to another named profile (e.g. "work", "clean") or "isolated". Actions: list/current (read-only), switch (saves current profile, loads target profile, optionally reloads active page), fork (copies a read-only snapshot from name/default into an isolated session that never writes back), clear (clears current profile state), delete (removes an unused named profile).',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','current','switch','fork','clear','delete'],default:'list'},name:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$',description:'Target profile name for switch/delete, or source profile name for fork (defaults to "default").'},reload:{type:'boolean',default:true,description:'For switch/fork: reload the active HTTP(S) tab after applying the profile (default true).'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
- {name:'browser_downloads',description:'List files downloaded by the shared browser in this workspace, copy a completed download into the workspace directory, or clear old downloads.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','copy_to_workspace','clear'],default:'list'},filename:{type:'string',maxLength:255,description:'Filename from list to copy into the workspace.'},destRelativePath:{type:'string',maxLength:512,description:'Optional destination path relative to the workspace root (defaults to downloads/<filename>).'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
- {name:'browser_batch',description:'Execute an ordered sequence of shared-browser steps in one tool call while re-validating lease and manual takeover before every step. Stops immediately on takeover or error (unless stopOnError is false). Set finalSnapshot to true or a filter object ({interactiveOnly, filter, maxLines}) to capture a browser_snapshot at the end.',inputSchema:{type:'object',properties:{steps:{type:'array',minItems:1,maxItems:30,items:{type:'object',properties:{tool:{type:'string',enum:[...batchAllowedTools]},arguments:{type:'object'},delayMs:{type:'integer',minimum:0,maximum:10000}},required:['tool'],additionalProperties:false}},stopOnError:{type:'boolean',default:true},finalSnapshot:{anyOf:[{type:'boolean'},{type:'object',properties:snapshotFilterProperties,additionalProperties:false}],default:false}},required:['steps'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
-];
+const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for known steps (returnLastScreenshot:true attaches the last screenshot without filename), browser_click with target {role,name} for a unique exact match, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console: inspect with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const batchAllowedTools=new Set(${JSON.stringify([...BATCH_ALLOWED_TOOLS])});
+const snapshotFilterProperties=${JSON.stringify(SNAPSHOT_FILTER_PROPERTIES)};
+const extraTools=${JSON.stringify(EXTRA_TOOLS)};
+const clickTargetSchema=${JSON.stringify(CLICK_TARGET)};
+const tabsDescription=${JSON.stringify(TABS_DESCRIPTION)};
+const outputMode=${JSON.stringify(OUTPUT_MODE)};
+const clickTarget=${clickTarget.toString()};
+const validateBatch=${validateBatch.toString()};
+const runBatch=${runBatch.toString()};
 const lazyIdleResults={
  'tools/list':()=>({tools:staticToolCatalog()}),
  'resources/list':()=>({resources:[]}),
@@ -332,7 +330,7 @@ function staticToolCatalog(){
   {name:'browser_emulate_media',description:'Emulate CSS media features.',inputSchema:{type:'object',properties:{colorScheme:{anyOf:[{type:'string',enum:['light','dark']},{type:'null'}]},reducedMotion:{anyOf:[{type:'string',enum:['reduce','no-preference']},{type:'null'}]},forcedColors:{anyOf:[{type:'string',enum:['active','none']},{type:'null'}]},contrast:{anyOf:[{type:'string',enum:['more','no-preference']},{type:'null'}]},media:{anyOf:[{type:'string',enum:['screen','print']},{type:'null'}]}},additionalProperties:false}},
   {name:'browser_tabs',description:'List, create, select or close shared tabs. Prefer stable tabId from list for select/close. Index refers to the last listed snapshot; closed targets fail rather than selecting another page.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['list','new','close','select']},index:{type:'number'},tabId:{type:'string',description:'Stable tab ID from browser_tabs list; preferred over index'},url:{type:'string'}},required:['action'],additionalProperties:false}},
  ];
- return [...base,...extraTools];
+ return toolCatalog({tools:base}).tools;
 }
 const targetRefTools=new Set(['browser_click','browser_type','browser_hover','browser_select_option','browser_drop','browser_evaluate','browser_take_screenshot','browser_snapshot']);
 function extractSnapshotFilter(rawArgs){
@@ -345,6 +343,7 @@ function extractSnapshotFilter(rawArgs){
 function normalizeToolArgs(name,rawArgs){
  const input=rawArgs&&typeof rawArgs==='object'?{...rawArgs}:{};
  if(targetRefTools.has(name)&&typeof input.ref==='string'&&input.target===undefined){input.target=input.ref;delete input.ref;}
+ if(name==='browser_click')input.target=clickTarget(input.target);
  if(name==='browser_drag'){
   if(typeof input.startRef==='string'&&input.startTarget===undefined){input.startTarget=input.startRef;delete input.startRef;}
   if(typeof input.endRef==='string'&&input.endTarget===undefined){input.endTarget=input.endRef;delete input.endRef;}
@@ -372,7 +371,26 @@ function normalizeToolArgs(name,rawArgs){
 }
 function textResult(value){return {content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value,null,2)}]};}
 function refusal(id,text){send({jsonrpc:'2.0',id,result:{isError:true,content:[{type:'text',text}]}});}
-function toolCatalog(result){return {...result,tools:[...(result.tools||[]).filter(t=>readonlyTools.has(t.name)||writeTools.has(t.name)).map(tool=>tool.name==='browser_handle_dialog'?{...tool,description:'Respond to the pending shared-page dialog. It stays open until explicitly accepted or dismissed; manual takeover blocks Agent responses.',inputSchema:{type:'object',properties:{accept:{type:'boolean'},promptText:{type:'string'},dialogId:{type:'string'}},required:['accept'],additionalProperties:false}}:tool.name==='browser_tabs'?{...tool,description:'List, create, select or close shared tabs. Prefer stable tabId from list for select/close. Index refers to the last listed snapshot; closed targets fail rather than selecting another page.',inputSchema:{...tool.inputSchema,properties:{...tool.inputSchema.properties,tabId:{type:'string',description:'Stable tab ID from browser_tabs list; preferred over index'}}}}:tool.name==='browser_snapshot'?{...tool,description:'Capture accessibility snapshot of the current page. Pass interactiveOnly: true or filter: "<keyword>" on large pages for compact, targeted refs.',inputSchema:{...tool.inputSchema,properties:{...(tool.inputSchema&&tool.inputSchema.properties?tool.inputSchema.properties:{}),...snapshotFilterProperties}}}:tool.name==='browser_take_screenshot'?{...tool,description:'Take a screenshot of the current page. Omit filename or use a relative path inside the workspace (do not pass /tmp paths).'}:tool),...extraTools]};}
+function toolCatalog(result){
+ const tools=(result.tools||[]).filter(tool=>readonlyTools.has(tool.name)||writeTools.has(tool.name)).map(tool=>{
+  const properties={...tool.inputSchema?.properties};
+  if(tool.name==='browser_click')properties.target=clickTargetSchema;
+  else if(tool.name==='browser_tabs'){
+   tool={...tool,description:tabsDescription};
+   properties.tabId={type:'string',description:'Stable tab ID from browser_tabs list; preferred over index'};
+   properties.output=outputMode;
+  }else if(tool.name==='browser_snapshot'){
+   tool={...tool,description:'Capture accessibility snapshot of the current page. Pass interactiveOnly: true or filter: "<keyword>" on large pages for compact, targeted refs.'};
+   Object.assign(properties,snapshotFilterProperties);
+  }else if(tool.name==='browser_take_screenshot'){
+   return {...tool,description:'Take a screenshot of the current page. Omit filename or use a relative path inside the workspace (do not pass /tmp paths).'};
+  }else if(tool.name==='browser_handle_dialog'){
+   return {...tool,description:'Respond to the pending shared-page dialog. It stays open until explicitly accepted or dismissed; manual takeover blocks Agent responses.',inputSchema:{type:'object',properties:{accept:{type:'boolean'},promptText:{type:'string'},dialogId:{type:'string'}},required:['accept'],additionalProperties:false}};
+  }else return tool;
+  return {...tool,inputSchema:{...tool.inputSchema,properties}};
+ });
+ return {...result,tools:[...tools,...extraTools]};
+}
 const INTERACTIVE_ROLE_RE=/^\s*-\s+(?:button|link|textbox|searchbox|combobox|checkbox|radio|switch|tab|menuitem|option|slider|spinbutton|listbox|treeitem|dialog|alert|heading)\b/i;
 const FENCE=String.fromCharCode(96,96,96);
 const YAML_FENCE_RE=new RegExp(FENCE+'yaml\\n([\\s\\S]*?)'+FENCE,'g');
@@ -483,9 +501,6 @@ async function selectActiveTabForLease(leaseId){
   if(!current||current.index!==matched.index||!sameUrl(current.url,target.url)||(matched.title!==undefined&&current.title!==matched.title))throw new Error(text('tabsChanged'));
  }
  return selected;
-}
-function extractResultText(result){
- return (result&&Array.isArray(result.content)?result.content:[]).filter(item=>item&&item.type==='text').map(item=>item.text).join('\n');
 }
 async function fetchLiveToolsFromGate(){
  try{
@@ -616,56 +631,35 @@ async function handle(message){
   return;
  }
  if(name==='browser_batch'){
-  const steps=args.steps;
-  if(!Array.isArray(steps)||steps.length<1||steps.length>30){refusal(message.id,text('batchInvalid'));return;}
-  for(const step of steps){
-   if(!step||typeof step!=='object'||typeof step.tool!=='string'||!batchAllowedTools.has(step.tool)){refusal(message.id,text('batchUnsupportedTool',{name:String(step&&step.tool)}));return;}
-   if(step.arguments!==undefined&&(typeof step.arguments!=='object'||step.arguments===null||Array.isArray(step.arguments))){refusal(message.id,text('batchInvalid'));return;}
-  }
-  const stopOnError=args.stopOnError!==false;
   let lease;
   try{
+   validateBatch(args,batchAllowedTools,text('batchInvalid'),name=>text('batchUnsupportedTool',{name}));
    await ensureChild();
    lease=await control('acquire',{write:true,toolName:'browser_batch'});
    const selected=await selectActiveTabForLease(lease.leaseId);
-   const results=[];
-   let failedAny=false;
-   for(let index=0;index<steps.length;index++){
-    const step=steps[index];
-    let stepArgs=normalizeToolArgs(step.tool,step.arguments);
-    let stepSnapOpts=null;
-    if(step.tool==='browser_snapshot'){
-     const extracted=extractSnapshotFilter(stepArgs);
-     stepArgs=extracted.forwarded;stepSnapOpts=extracted.snapshotOpts;
-    }
-    const validated=await control('validate',{leaseId:lease.leaseId,...(step.tool==='browser_navigate'?{url:stepArgs.url}:{})});
-    if(validated.activeTargetId!==selected.activeTargetId||validated.activeIndex!==selected.activeIndex)throw new Error(text('tabsChanged'));
-    if(step.tool==='browser_navigate'){
+   const validate=async extra=>{
+    const view=await control('validate',{leaseId:lease.leaseId,...extra});
+    if(view.activeTargetId!==selected.activeTargetId||view.activeIndex!==selected.activeIndex||view.epoch!==selected.epoch)throw new Error(text('tabsChanged'));
+    return view;
+   };
+   const result=await runBatch(args,async(tool,input)=>{
+    let forwarded=normalizeToolArgs(tool,input);
+    const validated=await validate(tool==='browser_navigate'?{url:forwarded.url}:{});
+    if(tool==='browser_navigate'){
      if(typeof validated.url!=='string')throw new Error(text('unconfirmedNavigation'));
-     stepArgs={...stepArgs,url:validated.url};
+     forwarded={...forwarded,url:validated.url};
     }
-    const rawStepResult=await callChild('tools/call',{name:step.tool,arguments:stepArgs},budgets.mcpCallMs);
-    const stepResult=stepSnapOpts&&rawStepResult.isError!==true?applySnapshotFilter(rawStepResult,stepSnapOpts):rawStepResult;
-    const ok=stepResult.isError!==true;
-    const rawText=extractResultText(stepResult);
-    results.push({index,tool:step.tool,ok,output:rawText.length>4000?rawText.slice(0,4000)+'…':rawText});
-    if(!ok){failedAny=true;if(stopOnError)break;}
-    const delay=typeof step.delayMs==='number'&&Number.isFinite(step.delayMs)?Math.max(0,Math.min(10000,Math.floor(step.delayMs))):0;
-    if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
-   }
-   let finalSnapshotText;
-   const wantsFinalSnapshot=args.finalSnapshot===true||(args.finalSnapshot&&typeof args.finalSnapshot==='object'&&!Array.isArray(args.finalSnapshot));
-   if(wantsFinalSnapshot&&!(failedAny&&stopOnError)){
-    const validated=await control('validate',{leaseId:lease.leaseId});
-    if(validated.activeTargetId!==selected.activeTargetId||validated.activeIndex!==selected.activeIndex)throw new Error(text('tabsChanged'));
-    const snap=await callChild('tools/call',{name:'browser_snapshot',arguments:{}},budgets.mcpCallMs);
-    const finalOpts=typeof args.finalSnapshot==='object'?extractSnapshotFilter(args.finalSnapshot).snapshotOpts:null;
-    const filteredSnap=finalOpts&&snap.isError!==true?applySnapshotFilter(snap,finalOpts):snap;
-    finalSnapshotText=extractResultText(filteredSnap);
-   }
-   await control('release',{leaseId:lease.leaseId,failed:failedAny});lease=undefined;
-   const payload={ok:!failedAny,completedSteps:results.length,totalSteps:steps.length,steps:results,...(finalSnapshotText!==undefined?{finalSnapshot:finalSnapshotText}:{})};
-   send({jsonrpc:'2.0',id:message.id,result:{...(failedAny?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(payload,null,2)}]}});
+    if(tool==='browser_read_page'){
+     if(forwarded.tabId!==undefined&&forwarded.tabId!==selected.activeTargetId)throw new Error(text('tabsChanged'));
+     return textResult(await control('read',{...forwarded,tabId:selected.activeTargetId,toolName:tool}));
+    }
+    const {forwarded:stepArgs,snapshotOpts}=tool==='browser_snapshot'?extractSnapshotFilter(forwarded):{forwarded,snapshotOpts:null};
+    const raw=await callChild('tools/call',{name:tool,arguments:stepArgs},budgets.mcpCallMs);
+    return snapshotOpts&&!raw.isError?applySnapshotFilter(raw,snapshotOpts):raw;
+   });
+   await validate({});
+   await control('release',{leaseId:lease.leaseId,failed:result.isError===true});lease=undefined;
+   send({jsonrpc:'2.0',id:message.id,result});
   }catch(error){refusal(message.id,error instanceof Error?error.message:text('callFailed'));}
   finally{if(lease)await control('release',{leaseId:lease.leaseId,failed:true}).catch(()=>{});}
   return;
@@ -694,7 +688,7 @@ async function handle(message){
   lease=await control('acquire',{write,toolName:name,...(name==='browser_navigate'?{url:args.url}:{}),...(name==='browser_tabs'?{tabAction:args.action}:{}),...(tabId?{tabId}:{}),createTab:name==='browser_tabs'&&args.action==='new',closeTab:name==='browser_tabs'&&args.action==='close'});
   if(name==='browser_navigate'){if(typeof lease.url!=='string')throw new Error(text('unconfirmedNavigation'));forwarded={...forwarded,url:lease.url};}
   if(name==='browser_tabs'){
-   const result=await control('tabs',{leaseId:lease.leaseId,action:args.action,tabId,url:args.url});
+   const result=await control('tabs',{leaseId:lease.leaseId,action:args.action,tabId,url:args.url,output:args.output});
    await control('release',{leaseId:lease.leaseId,failed:false});lease=undefined;
    send({jsonrpc:'2.0',id:message.id,result:textResult(rememberTabs(result))});return;
   }

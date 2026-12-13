@@ -376,3 +376,28 @@ test('a lazy bridge starts the browser only for a tool call, not for startup pro
   assert.equal(call.result?.isError,true);
   assert.deepEqual(hits,['/ensure']);
 });
+
+test('legacy bridge runs the same compact batches, exact targets and reader under its lease', { timeout: 30000 }, async t => {
+  const { request, call, controls, forwarded } = await fixture(t);
+  await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  const response = await call('browser_batch', { steps: [
+    { tool: 'browser_click', arguments: { target: { role: 'button', name: 'Save "now"' } } },
+    { tool: 'browser_resize', arguments: { width: 390, height: 844 } },
+    { tool: 'browser_emulate_media', arguments: { colorScheme: 'dark' } },
+    { tool: 'browser_read_page', arguments: { mode: 'visible' } },
+  ] });
+  assert(!response.isError, text(response));
+  const parsed = JSON.parse(text(response));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.steps[0].output, undefined);
+  assert.equal(parsed.steps[3].output.includes('"ok"'), true);
+  assert.equal((await forwarded('browser_click'))[0].target, 'internal:role=button[name="Save \\"now\\""s]');
+  assert.equal((await forwarded('browser_resize'))[0].width, 390);
+  assert.equal((await forwarded('browser_emulate_media'))[0].colorScheme, 'dark');
+  assert.equal((await forwarded('browser_read_page')).length, 0);
+  assert.equal(controls.find(c => c.route === 'read')?.body.tabId, 'target-1');
+  assert.equal(controls.filter(c => c.route === 'release').length, 1);
+  const rejected = await call('browser_batch', { steps: [{ tool: 'browser_run_code' }] });
+  assert(rejected.isError);
+  assert.equal(controls.filter(c => c.route === 'acquire').length, 1);
+});

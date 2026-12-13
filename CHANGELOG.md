@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `browser_batch` 支持调整视口、模拟媒体、读取正文和直接返回最后一张截图。`browser_click` 可按唯一角色与名称精确点击。
+- `browser_tabs` 和 `browser_batch` 默认精简返回。依赖会话详情或中间动作文本的调用方可用 `output:"full"`。
+- 用户手动接管后，未执行的批处理步骤在交还控制时保持取消。
+
 ## 1.0.0 - 2026-12-11
 
 Server Browser 改名为 **Live Browser**，作为独立插件发布（插件 ID `live-browser`，仓库 `NightWatcher314/paseo-live-browser`）。

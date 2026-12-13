@@ -650,3 +650,155 @@ test('lazy static catalog aligns with Playwright MCP 0.0.82, normalizes legacy a
     await rm(workDir, { recursive: true, force: true });
   }
 });
+
+test('batch observations, exact role clicks and compact tabs work through a lazy then live MCP catalog', { timeout: 60000 }, async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'live-browser-batch-'));
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  const ws = 'batch';
+  try {
+    await manager.prepareBridge();
+    const bridge = connectBridge(manager.bridgePath, [manager.metadataPath(ws), '--lazy', '--workspace', ws]);
+    const call = (name: string, args: Record<string, unknown>) => bridge.request('tools/call', { name, arguments: args });
+    const checked = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(name, args);
+      assert(!result.isError, result.content[0].text);
+      return result;
+    };
+    const catalog = async () => {
+      const { tools } = await bridge.request('tools/list');
+      const props = (name: string) => tools.find((tool: any) => tool.name === name).inputSchema.properties;
+      const batch = props('browser_batch');
+      assert.equal(batch.returnLastScreenshot.default, false);
+      assert.equal(batch.output.default, 'compact');
+      assert.equal(props('browser_tabs').output.default, 'compact');
+      assert.deepEqual(props('browser_click').target.anyOf[1].required, ['role', 'name']);
+      const allowed = batch.steps.items.properties.tool.enum;
+      for (const name of ['browser_read_page', 'browser_resize', 'browser_emulate_media']) assert(allowed.includes(name));
+      assert(!allowed.includes('browser_tabs'));
+      return batch;
+    };
+    try {
+      await bridge.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'batch', version: '1' } });
+      bridge.notify('notifications/initialized');
+      const lazy = await catalog();
+      const name = 'Save "now" >> 明确';
+      const target = { role: 'button', name };
+      const html = '<button id="save">Save "now" &gt;&gt; 明确</button><button>Save "now" &gt;&gt; 明确 later</button>' +
+        '<main>Ready</main><button>Duplicate</button><button>Duplicate</button>';
+      await checked('browser_evaluate', { function: '() => { document.body.innerHTML = ' + JSON.stringify(html) +
+        '; document.querySelector("#save").onclick = () => setTimeout(() => document.querySelector("main").innerText = "Saved", 50); }' });
+      assert.deepEqual(await catalog(), lazy);
+      const step = (tool: string, args: Record<string, unknown> = {}) => ({ tool, arguments: args });
+      const shot = step('browser_take_screenshot', { type: 'png', scale: 'css' });
+      const result = await checked('browser_batch', {
+        steps: [
+          step('browser_resize', { width: 480, height: 640 }), shot,
+          step('browser_click', { target }), step('browser_wait_for', { text: 'Saved' }),
+          step('browser_read_page', { mode: 'visible', selector: 'main' }),
+          step('browser_emulate_media', { colorScheme: 'dark' }),
+          step('browser_resize', { width: 390, height: 680 }),
+          step('browser_evaluate', { function: '() => ({dark: matchMedia("(prefers-color-scheme: dark)").matches, width: innerWidth})' }),
+          shot, step('browser_emulate_media', { colorScheme: null }),
+        ],
+        finalSnapshot: { interactiveOnly: true, filter: 'Duplicate' }, returnLastScreenshot: true,
+      });
+      assert.equal(result.content.length, 2);
+      assert.equal(result.content[1].type, 'image');
+      assert.equal(result.content[1].mimeType, 'image/png');
+      const png = Buffer.from(result.content[1].data, 'base64');
+      assert.equal(png.readUInt32BE(16), 390, 'last screenshot, not the first');
+      assert.equal(png.readUInt32BE(20), 680);
+      const batch = JSON.parse(result.content[0].text);
+      assert.equal(batch.completedSteps, 10);
+      assert.equal(batch.steps[0].output, undefined);
+      assert.match(batch.steps[1].output, /\.png/);
+      assert.equal(JSON.parse(batch.steps[4].output).content, 'Saved');
+      assert.match(batch.steps[7].output, /"dark":\s*true/);
+      assert.match(batch.steps[7].output, /390/);
+      assert.doesNotMatch(result.content[0].text, /Ran Playwright code/);
+      assert.match(batch.finalSnapshot, /Duplicate/);
+      assert.doesNotMatch(batch.finalSnapshot, /Save/);
+      const tabs = JSON.parse((await checked('browser_tabs', { action: 'list' })).content[0].text);
+      assert.equal(tabs.tabs[0].id, tabs.session.activeTabId);
+      assert.equal(tabs.tabs[0].index, 0);
+      assert.equal(tabs.session.width, 390);
+      assert.equal(tabs.session.url, tabs.tabs[0].url);
+      assert.equal(tabs.session.activity, undefined);
+      const full = JSON.parse((await checked('browser_tabs', { action: 'list', output: 'full' })).content[0].text);
+      assert(Array.isArray(full.session.activity));
+      assert.deepEqual(full.tabs, tabs.tabs);
+      const longRead = await checked('browser_batch', { steps: [
+        step('browser_evaluate', { function: '() => { document.querySelector("main").innerText = "x".repeat(5000); }' }),
+        step('browser_read_page', { mode: 'visible', selector: 'main', maxChars: 4500 }),
+      ] });
+      const article = JSON.parse(JSON.parse(longRead.content[0].text).steps[1].output);
+      assert.equal(article.content.length, 4500);
+      assert.equal(article.truncated, true);
+      const verbose = await checked('browser_batch', { steps: [step('browser_click', { target }), shot], output: 'full' });
+      assert.match(JSON.parse(verbose.content[0].text).steps[0].output, /Ran Playwright code/);
+      assert.equal(verbose.content.length, 1, 'no unsolicited image');
+      await checked('browser_click', { target });
+      const duplicate = step('browser_click', { target: { role: 'button', name: 'Duplicate' } });
+      const failed = await call('browser_batch', { steps: [duplicate, shot], returnLastScreenshot: true });
+      assert(failed.isError);
+      const stopped = JSON.parse(failed.content[0].text);
+      assert.equal(stopped.completedSteps, 1);
+      assert.equal(stopped.steps[0].ok, false);
+      assert.match(stopped.steps[0].output, /strict mode|resolved to 2/i);
+      assert.equal(failed.content.length, 1);
+      const absent = await call('browser_click', { target: { role: 'button', name: 'Save' } });
+      assert(absent.isError, 'a partial name cannot click the wrong control');
+      const invalid = await call('browser_batch', { steps: [step('browser_evaluate', { function: '() => document.title = "bad"' }),
+        step('browser_take_screenshot', { filename: 'named.png' })], returnLastScreenshot: true });
+      assert(invalid.isError);
+      assert.match(invalid.content[0].text, /filename/);
+      assert.notEqual((await manager.state(ws)).title, 'bad');
+      const continued = await call('browser_batch', { steps: [step('browser_read_page', { tabId: 'missing' }), shot],
+        stopOnError: false, returnLastScreenshot: true });
+      assert(continued.isError);
+      assert.equal(JSON.parse(continued.content[0].text).steps[1].ok, true);
+      assert.equal(continued.content[1].type, 'image');
+    } finally { await bridge.close(); }
+  } finally {
+    await manager.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a manual takeover during a batch cancels later actions even after control returns', { timeout: 30000 }, async () => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'live-browser-batch-handoff-'));
+  const manager = new TestBrowserManager({ dataRoot, homeUrl: '' });
+  const ws = 'batch-handoff';
+  try {
+    await manager.start(ws);
+    await manager.action(ws, { kind: 'mode', mode: 'agent' });
+    const bridge = connectBridge(manager.bridgePath, [manager.metadataPath(ws)]);
+    try {
+      await bridge.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      bridge.notify('notifications/initialized');
+      const pending = bridge.request('tools/call', { name: 'browser_batch', arguments: {
+        steps: [
+          { tool: 'browser_evaluate', arguments: { function: '() => document.title = "first"' }, delayMs: 1200 },
+          { tool: 'browser_evaluate', arguments: { function: '() => document.title = "second"' } },
+        ], stopOnError: false, finalSnapshot: true,
+      } });
+      const deadline = Date.now() + 12000;
+      while ((await manager.state(ws)).title !== 'first') {
+        assert(Date.now() < deadline, 'first step did not run');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await manager.action(ws, { kind: 'mode', mode: 'manual' });
+      await manager.action(ws, { kind: 'mode', mode: 'agent' });
+      const result = await pending;
+      assert(result.isError);
+      assert.match(result.content[0].text, /接管|手动|taken control/);
+      const state = await manager.state(ws);
+      assert.equal(state.title, 'first');
+      assert.equal(state.agentBusy, false);
+      assert.equal(state.activity?.find(item => item.actionId === 'activity.batch')?.status, 'failed');
+    } finally { await bridge.close(); }
+  } finally {
+    await manager.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

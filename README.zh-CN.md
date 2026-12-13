@@ -159,6 +159,27 @@ Paseo 自带的浏览器工具不会被当成操作者。每个工作区有独�
 - 最近画面缓存最多保留 12 项、8 MiB（按字符串内存估算），5 分钟未访问过期；已停止、已从总览移除的会话以及宿主断开、插件卸载时会清理。
 - 未启动或启动中的面板也会在前台检查状态，另一端启动成功后自动显示画面，不因观看设备不同而改写浏览器尺寸。
 
+## 批量检查页面
+
+`browser_batch` 在当前标签页上按顺序执行最多 30 步。例如打开预览，等页面出现就绪提示，再一次取回正文和截图。
+
+```json
+{
+  "steps": [
+    {"tool": "browser_click", "arguments": {"target": {"role": "button", "name": "预览"}}},
+    {"tool": "browser_wait_for", "arguments": {"text": "预览已就绪"}},
+    {"tool": "browser_read_page", "arguments": {"mode": "visible", "selector": "main", "maxChars": 1200}},
+    {"tool": "browser_take_screenshot", "arguments": {"scale": "css"}}
+  ],
+  "returnLastScreenshot": true
+}
+```
+
+- `browser_click.target` 支持快照引用、唯一选择器或精确的角色与无障碍名称。重名时会报错。后续步骤取决于动态选项时，用 `browser_find` 或带过滤条件的 `finalSnapshot` 查看控件。
+- 批次支持 `browser_resize` 和 `browser_emulate_media`。多尺寸检查前，用 `browser_tabs({action:"list"})` 记录原始宽高，末尾恢复。要直接返回最后一张截图，该截图步骤须省略 `filename`，截图后仍可恢复尺寸和主题。
+- `browser_tabs` 和 `browser_batch` 默认精简输出。传 `output:"full"` 可分别查看完整会话或中间动作文本。每步保留从 0 开始的索引、工具和状态。超过 4,000 字符的文本会标注截断。正文读取单独按 `maxChars` 限制，保留可解析的 JSON。
+- 默认在出错时停止。`stopOnError:false` 允许普通工具报错后继续。手动接管会取消后续步骤。重试前先核对已完成的操作和尺寸、主题恢复情况。
+
 ## 浏览器 Agent
 
 **⋯ → 连接浏览器 Agent** 用你选择的 Agent Profile（默认列表里的第一个）在该工作区新建一个 Agent，并只给它一个名为
