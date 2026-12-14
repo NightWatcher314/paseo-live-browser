@@ -8,7 +8,7 @@
 
 ![Live Browser：Agent 与你共用同一个浏览器](assets/zh-CN/hero.png)
 
-**Live Browser**（插件 ID `live-browser`）是一个 Paseo 插件：在 Paseo daemon 所在的 Linux 主机上为每个工作区运行一个无头 Chrome / Chromium，把实时画面推到 Paseo 桌面端、网页端、iOS 和 Android。工作区里的 Claude Code、Codex 等 Agent 通过基于 Playwright MCP 的 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管：点击、输入、登录，然后交还给 Agent。无需另外暴露远程桌面、VNC 或 Chrome 调试端口。
+**Live Browser**（插件 ID `live-browser`）是一个 Paseo 插件：在 Paseo daemon 所在的 Linux 主机上按登录配置运行无头 Chrome / Chromium，把实时画面推到 Paseo 桌面端、网页端、iOS 和 Android。工作区里的 Claude Code、Codex 等 Agent 通过基于 Playwright MCP 的 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管：点击、输入、登录，然后交还给 Agent。无需另外暴露远程桌面、VNC 或 Chrome 调试端口。
 
 适合让 Agent 做网页验收、检查它刚启动的开发服务、操作管理后台，或者你登录一次、之后让 Agent 带着你的登录状态继续干活。
 
@@ -30,7 +30,7 @@ paseo plugin add git:NightWatcher314/paseo-live-browser
 - **实时画面**：通过 Paseo 自己的连接推送 CDP screencast（WebP，不支持时回退 JPEG，Retina 屏 2 倍清晰度），不额外开放端口。
 - **控制权明确交接**：**Agent / 手动** 开关显示谁在控制；在画面上点击或滚动即自动接管。手动期间 Agent 不能写，也读不到页面结构、网络和控制台，你输入的密码不会进入它的模型会话。
 - **用到才启动**：工作区里的交互 Agent 都会挂上 `live_browser` MCP，但只有第一次调用浏览器工具时才启动浏览器，也只有这时才在工作区里弹出浏览器标签。
-- **每个工作区一个浏览器，登录共享**：默认共用主机级的登录 Profile，登录一次各工作区都能用；Agent 可用 `browser_profile` 切换命名 Profile、fork 只读快照或改用隔离 Profile。
+- **工作区独立管理标签页和下载，共享登录状态**：默认共用主机级的登录 Profile，登录一次各工作区都能用；Agent 可用 `browser_profile` 切换命名 Profile、fork 只读快照或改用隔离 Profile。
 - **为 Agent 设计的工具**：`browser_batch` 一次执行最多 30 步，`browser_snapshot` 支持 `interactiveOnly` 和 `filter` 精简快照，`browser_read_page` 提取正文，`browser_diagnostics` 诊断登录和网络问题，`browser_downloads` 把下载文件拷进工作区。
 - **开发服务一点即开**：工作区服务和 Agent 打开的端口，点一下就在新标签页打开。
 - **融入 Paseo 布局**：工作区标签、右侧栏（Explorer）、Command Center、`/live-browser [网址]`，以及所有工作区浏览器的总览。
@@ -93,7 +93,7 @@ paseo plugin add git:NightWatcher314/paseo-live-browser
 不会持续轮询；点击只切换查看对象，不导航网页，也不接管另一个任务。
 
 **Agent 运行中不等于正在操作浏览器。** 总览只列出已经创建的 Live Browser 会话；没有接入本插件的普通 Agent、
-Paseo 自带的浏览器工具不会被当成操作者。每个工作区有独立的浏览器和登录目录，每个工作区的浏览器关联一个专用浏览器 Agent。
+Paseo 自带的浏览器工具不会被当成操作者。使用同一 Profile 的工作区共用 Chromium，每个工作区的浏览器关联一个专用浏览器 Agent。
 
 ## 使用
 
@@ -255,7 +255,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 
 | 路径 | 内容 |
 | --- | --- |
-| `profile/` | Chromium Profile：Cookie、登录状态、历史和缓存。按私人浏览器数据保管。 |
+| `profile/` | 工作区本地 Profile。共享配置保存在 `<数据目录>/.profiles/<名称>/chromium/`。数据包括 Cookie、登录状态、历史和缓存。按私人浏览器数据保管。 |
 | `state.json` | 控制模式、网页尺寸、设置、恢复计数和已打开标签的地址，用于恢复浏览器。地址只保存 HTTP/HTTPS，去掉账号密码、`#` 后的片段，以及名字像一次性凭据的查询参数和路径参数：`code`、`state`、`token`、`session`、`sig`、`ticket`、`otp`、`totp`、`pin`、`pass`、`hash`、`hmac`、`assertion`，`verification_code`、`sms_code`、`invite_code` 这类 `*_code`（`country_code`、`zip_code` 等表示地区、语言、币种的除外），`;jsessionid=` 等。这是按参数名判断的启发式规则，不保证认全；其他参数保留。 |
 | `session.json` | 本机连接信息、工作区目录（用于限制上传）和随机令牌。令牌只对这个工作区的浏览器有效，每次启动更换；文件只给本机 MCP bridge 使用，浏览器停止时删除。崩溃、强制结束或重启后留下的旧文件不再可信：bridge 只在其中记录的 Chromium 仍以这个工作区的 Profile 运行时才使用它，插件启动恢复时删除浏览器已不在运行的旧文件。 |
 | `agent.json` | 关联的浏览器 Agent ID（只读取 4 KB 以内的普通文件）。 |

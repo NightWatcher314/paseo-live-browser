@@ -1,8 +1,8 @@
 # Live Browser
 
-Live Browser runs a headless Chrome or Chromium for each workspace on the Paseo daemon's machine and streams the live page to Paseo on desktop, web, iOS and Android. Workspace agents such as Claude Code and Codex operate it through the `live_browser` MCP server; you watch every step and take over with one tap. An Agent / Manual switch shows who is in control, and after you take over the agent only sees screenshots and page text.
+Live Browser runs a headless Chrome or Chromium for each login profile on the Paseo daemon's machine and streams the live page to Paseo on desktop, web, iOS and Android. Workspace agents such as Claude Code and Codex operate it through the `live_browser` MCP server; you watch every step and take over with one tap. An Agent / Manual switch shows who is in control, and after you take over the agent only sees screenshots and page text.
 
-Each workspace has its own browser. By default the browsers share one host-level login profile, so a site you log in to once works in every workspace; isolated and named profiles are available. The interface supports English, Simplified Chinese and user-defined languages.
+Workspaces using the same profile share a browser but keep separate tabs and downloads. By default workspaces share one host-level login profile, so a site you log in to once works in every workspace; isolated and named profiles are available. The interface supports English, Simplified Chinese and user-defined languages.
 
 ## What it adds
 
@@ -52,7 +52,7 @@ Each workspace keeps its data in `~/.local/share/paseo-live-browser/visual/<work
 - `downloads/`: files the browser downloaded, copied into the workspace only when an agent asks.
 - `artifacts/`: files Agent tools save and, while an Agent session is attached, every tab's console output (`console-*.log`) and possibly page downloads, all deleted after 48 hours or beyond 256 MB.
 
-Beside the workspace folders, `shared-state.json` and `.profiles/` hold the shared login profile and named profiles (cookies, local storage, IndexedDB), encrypted with AES-GCM using a key in `.profiles/.key` or `PASEO_LIVE_BROWSER_PROFILE_KEY`; `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT=0` turns encryption off.
+Chromium stores shared logins in `.profiles/<name>/chromium/` under the data directory. On first use, Live Browser tries to import cookies from the old snapshot. Sites that rely on local storage or IndexedDB may require another sign-in. The plugin’s AES-GCM setting applies only to snapshots. Protect the entire native profile directory as private browser data.
 
 Other downloads go to a temporary `playwright-artifacts-*` folder, deleted when the browser stops. The activity list keeps 12 actions in memory, without typed text or queries.
 

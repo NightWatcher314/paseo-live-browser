@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-15
+
+升级时会尝试从旧快照导入 Cookie。依赖本地存储或 IndexedDB 的网站可能需要重新登录。
+
+- 使用同一登录配置的工作区共享 Chromium 进程，各自管理标签页和下载。改用 Chromium 原生配置目录保存登录状态，修复重启后 Cookie 丢失的问题。
+- 浏览器按需恢复，空闲时自动休眠。默认并发上限为 6，超出时优先休眠最久未使用的空闲会话。
+- Playwright MCP 默认在进程内运行，减少后台进程。
 
 - `browser_batch` 支持调整视口、模拟媒体、读取正文和直接返回最后一张截图。`browser_click` 可按唯一角色与名称精确点击。
 - `browser_tabs` 和 `browser_batch` 默认精简返回。依赖会话详情或中间动作文本的调用方可用 `output:"full"`。

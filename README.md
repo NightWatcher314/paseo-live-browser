@@ -8,7 +8,7 @@
 
 ![Live Browser: an agent and a person sharing one browser in Paseo](assets/hero.png)
 
-**Live Browser** (`live-browser`) is a [Paseo](https://paseo.sh) plugin that runs a headless Chrome or Chromium per workspace on the machine where the Paseo daemon runs, and streams the live page into Paseo on desktop, web, iOS and Android. Claude Code, Codex and other agents in the workspace operate it through a `live_browser` MCP server built on Playwright MCP. You see every step as it happens, and one tap hands control to you: click, type, log in, then hand it back.
+**Live Browser** (`live-browser`) is a [Paseo](https://paseo.sh) plugin that runs a headless Chrome or Chromium per login profile on the machine where the Paseo daemon runs, and streams the live page into Paseo on desktop, web, iOS and Android. Claude Code, Codex and other agents in the workspace operate it through a `live_browser` MCP server built on Playwright MCP. You see every step as it happens, and one tap hands control to you: click, type, log in, then hand it back.
 
 Use it for agent-driven web testing, checking a dev server an agent just started, filling in admin consoles, or logging in to a site once so the agent can keep working with your session — without exposing a remote desktop, VNC or a Chrome debugging port.
 
@@ -30,7 +30,7 @@ Use it for agent-driven web testing, checking a dev server an agent just started
 - **Live view everywhere.** The page streams over Paseo's own connection (CDP screencast, WebP with JPEG fallback, 2x on Retina screens). Nothing extra is exposed to the network.
 - **Explicit handover.** An **Agent / Manual** switch shows who is in control. Clicking or scrolling the page takes over. While you are in control the agent cannot write, and it cannot read page structure, network or console, so passwords you type never reach its model.
 - **Agents get the browser only when they use it.** Every interactive workspace agent gets the `live_browser` MCP server. The browser starts on the first tool call, and only then does a browser tab open in that workspace.
-- **One browser per workspace, logins shared.** Each workspace has its own browser. By default they share a host-level login profile, so you sign in once. Agents can switch to a named profile, fork a read-only snapshot, or use an isolated one with `browser_profile`.
+- **Separate tabs, shared logins.** Workspaces using the same profile share a browser but keep separate tabs and downloads. By default they share a host-level login profile, so you sign in once. Agents can switch to a named profile, fork a read-only snapshot, or use an isolated one with `browser_profile`.
 - **Built for agents.** `browser_batch` runs up to 30 steps in one call, `browser_snapshot` accepts `interactiveOnly` and `filter` for compact snapshots, `browser_read_page` returns article text, `browser_diagnostics` explains login and network failures, and `browser_downloads` copies downloads into the workspace.
 - **Dev servers in one tap.** Open a workspace service, or a port one of your agents opened, in a new tab.
 - **Fits the Paseo layout.** Workspace tab, right sidebar (Explorer), Command Center, `/live-browser [url]`, and a full-screen overview of every workspace browser.
@@ -67,7 +67,7 @@ Open **⋯ → Diagnostics** in the browser view to confirm Chromium, agent tool
 
 ## How it works
 
-1. The plugin's server side starts one headless Chrome per workspace on demand, with a persistent profile under `~/.local/share/paseo-live-browser/visual/<workspace>/`.
+1. The plugin's server side starts Chrome on demand for each shared profile and hibernates idle sessions. Native profiles live under `~/.local/share/paseo-live-browser/visual/.profiles/<name>/chromium/`.
 2. Paseo clients receive frames and send input through plugin RPC and subscriptions, over the connection you already use for Paseo.
 3. Agents talk to `live_browser`, a small bridge in front of Playwright MCP. The bridge allows a fixed list of tools, applies manual takeover, refuses request headers and bodies, keeps uploads inside the workspace folder, and routes navigation through the same address rules as the panel.
 4. Until an agent calls a browser tool, the bridge answers MCP discovery and listing itself, so starting an agent never starts a browser.
@@ -120,7 +120,7 @@ Environment variables for the daemon process:
 ## Privacy and security
 
 - Frames, titles and addresses go only to your Paseo clients. Whatever the agent reads, including open tab addresses, goes into its model conversation.
-- Profiles, cookies and logins stay on the daemon host in directories readable only by the daemon user (0700). Shared login snapshots are encrypted at rest.
+- Profiles, cookies and logins stay on the daemon host in directories readable only by the daemon user (0700). The plugin’s AES-GCM encryption covers snapshots only. Treat native Chromium profiles as sensitive data.
 - The browser can reach anything the host can, including `localhost` and private networks. Link-local and cloud metadata addresses are refused.
 - Chromium's debugging port listens on 127.0.0.1 without authentication. Use a host you do not share with untrusted local users.
 

@@ -1,8 +1,8 @@
 # Live Browser
 
-Live Browser 在 Paseo daemon 所在的机器上为每个工作区运行一个无头 Chrome / Chromium，把实时页面推到 Paseo 桌面端、网页端、iOS 和 Android。Claude Code、Codex 等工作区 Agent 通过 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管。一个 Agent / 手动开关显示当前由谁控制，你接管之后，Agent 只能看到截图和页面文字。
+Live Browser 在 Paseo daemon 所在的机器上按登录配置运行无头 Chrome / Chromium，把实时页面推到 Paseo 桌面端、网页端、iOS 和 Android。Claude Code、Codex 等工作区 Agent 通过 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管。一个 Agent / 手动开关显示当前由谁控制，你接管之后，Agent 只能看到截图和页面文字。
 
-每个工作区有自己的浏览器。默认情况下各浏览器共用一个主机级登录 Profile，在一个工作区登录过的网站其他工作区也能用；也可以改用隔离或命名的 Profile。界面支持英文、简体中文和用户自定义的语言。
+各工作区独立管理标签页和下载，默认共用一个主机级登录 Profile，在一个工作区登录过的网站其他工作区也能用；也可以改用隔离或命名的 Profile。界面支持英文、简体中文和用户自定义的语言。
 
 ## 新增功能
 
@@ -52,7 +52,7 @@ Agent 读到的内容，包括每个打开的标签页的完整地址，都会�
 - `downloads/`：浏览器下载的文件，只在 Agent 要求时拷进工作区。
 - `artifacts/`：Agent 工具保存的文件；Agent 会话连接期间，还有每个标签页的控制台输出（`console-*.log`），也可能有网页下载的文件。以上文件超过 48 小时或超出 256 MB 时都会删除。
 
-工作区目录之外，`shared-state.json` 和 `.profiles/` 保存共享登录 Profile 和命名 Profile（Cookie、本地存储、IndexedDB），用 AES-GCM 加密，密钥在 `.profiles/.key` 或 `PASEO_LIVE_BROWSER_PROFILE_KEY`；设 `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT=0` 可关闭加密。
+Chromium 在数据目录下的 `.profiles/<名称>/chromium/` 保存共享登录状态。首次使用时，插件会尝试从旧快照导入 Cookie。依赖本地存储或 IndexedDB 的网站可能需要重新登录。插件的 AES-GCM 设置只适用于快照，请妥善保管整个原生配置目录。
 
 其他下载存放在临时的 `playwright-artifacts-*` 目录中，浏览器停止时删除。操作记录在内存中保留 12 次操作，不含输入的文字和查询参数。
 
