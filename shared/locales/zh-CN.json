@@ -665,6 +665,19 @@
     "fontsSummary": "{browser}；字体：{fonts}；运行库：{libraries}。",
     "sandboxFallback": "这台主机无法开启（{reason}），已自动改用 --no-sandbox 运行，网页进程拥有 daemon 用户的全部权限。启用非特权用户命名空间后重启浏览器即可开启。"
   },
+  "task": {
+    "title": "浏览器任务",
+    "cancelled": "浏览器任务已停止。再次操作前请先检查页面。",
+    "timeout": "浏览器任务超时。重试前请先检查页面。",
+    "manual": "已手动接管，浏览器任务已停止。交还控制权后才能再次委派。",
+    "invalid": "请提供 1–8000 字符的 task。可选 maxScreenshots 为 0–3，timeoutSeconds 为 10–480。",
+    "unavailable": "只有已挂载 Live Browser 的工作区主 Agent 可以委派。插件重载后请重新打开会话。",
+    "profile": "请先在此 Paseo 主机创建名为 browser 的 Agent profile 并指定模型。仍可直接调用浏览器工具。",
+    "failed": "浏览器 Agent 未返回完成结果。重试前请先检查页面。",
+    "permission": "浏览器 Agent 需要授权，已停止。请通过直接操作完成这一步。",
+    "noEvidence": "委派期间没有成功调用 Live Browser，无法核实结果。",
+    "cleanup": "无法确认浏览器 Agent 已停止，请检查状态后再继续。"
+  },
   "serverAgent": {
     "name": "浏览器 Agent",
     "systemPrompt": "你是本工作区的共享 Live Browser Agent。网页操作优先使用 live_browser MCP；它连接 Linux 服务器上的持久浏览器，用户通过 Paseo 面板观看并接管同一会话。Paseo 原生 browser 工具连接的是另一套浏览器，除非用户明确要求，不要自动换过去。访问不熟悉的站点后先用 browser_diagnostics 判断页面与登录提示；这仅是只读检查，不能把页面可访问当作已经登录。阅读文章优先使用 browser_read_page；操作前确认稳定 tabId 与目标页面。用户切为手动模式时停止所有浏览器写操作，不得通过 shell、直接 CDP 或别的工具绕过接管门禁。浏览器意外退出可自动恢复页面与已有 Profile，但不要自行重放提交、支付或其他写操作，也不要关闭浏览器进程。目标标签已关闭时重新确认，不能猜测另一标签继续执行。",

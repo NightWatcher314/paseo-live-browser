@@ -1,7 +1,7 @@
 import { createLocaleService } from './server/i18n-server';
 import { BUILTIN_CATALOGS } from './server/locales';
 import { registerClientChunks } from "./server/ui-chunk";
-import type { PluginServerContext, PluginHandlerContext } from '@getpaseo/plugin/server';
+import type { PluginServerContext, PluginHandlerContext, PluginLifecycleEvents, PluginHookContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
 import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, downloadsManageRpc, profileManageRpc, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
 import { frameStreamSubscription } from './shared/screencast';
@@ -14,13 +14,26 @@ import { AgentPortService } from './server/agent-ports';
 type Paseo=PluginHandlerContext['paseo'];
 type SessionOpenRequest={
  agentId:string;workspaceId:string|null;provider:string;cwd:string;
- labels?:Record<string,string>;background?:boolean;purpose?:string;
+ labels?:Record<string,string>;background?:boolean;purpose?:string;parentAgentId?:string|null;
  capabilities?:{mcpServers?:boolean};
  mcpServers?:Record<string,unknown>;
 };
 type ServerWithAddHook=PluginServerContext&{
- addHook?:(name:'agent.open.before',handler:(event:{request:SessionOpenRequest})=>Promise<SessionOpenRequest|undefined>)=>()=>void;
+ addHook?:(name:'agent.open.before',handler:(event:{request:SessionOpenRequest},context:PluginHookContext)=>Promise<SessionOpenRequest|undefined>)=>()=>void;
 };
+// Keep the 0.11 lifecycle names only for hosts that predate addHook.
+const hookNames={
+ 'agent.turn.before':'agent.turn_started', 'agent.turn.after':'agent.turn_ended', 'agent.archive.after':'agent.archived',
+ 'agent.close.after':'agent.closed', 'agent.create.after':'agent.created',
+ 'workspace.create.after':'workspace.created', 'workspace.archive.after':'workspace.archived',
+} as const;
+type Notification=keyof typeof hookNames;
+type Listener<K extends Notification>=(event:PluginLifecycleEvents[typeof hookNames[K]],context:PluginHookContext)=>void|Promise<void>;
+function lifecycle<K extends Notification>(server:PluginServerContext,name:K,handler:Listener<K>){
+ const host=server as PluginServerContext&{addHook?:(name:K,handler:Listener<K>)=>()=>void};
+ if(host.addHook)return host.addHook(name,async(event,context)=>handler(event,context));
+ return server.on(hookNames[name],handler);
+}
 const PARENT_AGENT_LABEL='paseo.parent-agent-id';
 const DEDICATED_BROWSER_LABEL='live-browser.workspace';
 
@@ -50,24 +63,26 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  const unsubscribeRuntimeSettings=runtimeSettingsHandle.subscribe(state=>{
   if(state.status==='ready'&&state.values&&typeof state.values==='object')applyRuntimeConfig({...DEFAULT_RUNTIME_SETTINGS,...state.values});
  });
- const unhookAgentOpen=(server as ServerWithAddHook).addHook?.('agent.open.before',async({request})=>{
+ const unhookAgentOpen=(server as ServerWithAddHook).addHook?.('agent.open.before',async({request},context)=>{
   if(request.purpose==='history'||request.background||!request.workspaceId)return;
   if(request.capabilities&&request.capabilities.mcpServers===false)return;
-  if(request.labels?.[DEDICATED_BROWSER_LABEL])return;
+  if(request.labels?.[DEDICATED_BROWSER_LABEL]||request.labels?.['live-browser.task'])return;
   if(request.mcpServers&&Object.hasOwn(request.mcpServers,'live_browser'))return;
   const cfg=await readRuntimeConfig();
   if(!cfg.attachToWorkspaceAgents)return;
-  const isSubagent=Boolean(request.labels?.[PARENT_AGENT_LABEL]?.trim());
+  const isSubagent=Boolean(request.parentAgentId||request.labels?.[PARENT_AGENT_LABEL]?.trim());
   if(isSubagent&&!cfg.attachSubagents)return;
   if(request.cwd)manager.setWorkspaceDirectory(request.workspaceId,request.cwd);
   if(typeof manager.prepareBridge==='function')await manager.prepareBridge();
-  const env=process.versions.electron?{ELECTRON_RUN_AS_NODE:'1'}:undefined;
+  const env:Record<string,string>={};
+  if(process.versions.electron)env.ELECTRON_RUN_AS_NODE='1';
+  if(!isSubagent&&context?.paseo&&manager.tasks)env.PASEO_LIVE_BROWSER_DELEGATE=manager.tasks.bind(context.paseo,request.agentId,request.workspaceId);
   const args=[manager.bridgePath,manager.metadataPath(request.workspaceId),'--lazy','--workspace',request.workspaceId,...(request.cwd?['--cwd',request.cwd]:[])];
   return {
    ...request,
    mcpServers:{
     ...(request.mcpServers??{}),
-    live_browser:{type:'stdio',command:process.execPath,args,...(env?{env}:{})},
+    live_browser:{type:'stdio',command:process.execPath,args,...(Object.keys(env).length?{env}:{})},
    },
   };
  });
@@ -93,8 +108,7 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   return restoreTask;
  };
  // Lifecycle events only start restoration, so an Agent never waits on (or fails because of) the workspace listing; the
- // MCP bridge waits for a restoring browser itself. No before('agent.session_open') hook: from Paseo 0.14 every start,
- // stop or reload of a plugin with one makes each open Agent session reopen (provider process restarted) before its next prompt.
+ // MCP bridge waits for a restoring browser itself.
  // i18n-ignore: daemon log only.
  const restoreSoon=(paseo:Paseo)=>{void restore(paseo).catch(()=>console.warn('Live Browser 暂时无法核对工作区，将在下次面板或 Agent 活动时重试恢复。'));};
  const validate=async(paseo:Paseo,workspaceId:string)=>{remember(await directory.require(paseo,workspaceId));await restore(paseo);};
@@ -115,7 +129,10 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  handle(agentRpc,async({workspaceId,profileId},{paseo})=>{await validate(paseo,workspaceId);const result=await agents.create(paseo,workspaceId,profileId);return {...result,session:await linkedState(paseo,result.session)};});
  handle(diagnosticsRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);const result=await manager.diagnostics(workspaceId);return {...result,session:await linkedState(paseo,result.session)};});
  handle(readPageRpc,async(input,{paseo})=>{await validate(paseo,input.workspaceId);return manager.read(input.workspaceId,input);});
- server.on('agent.turn_started',({agent},{paseo})=>{ports.invalidateAgent(agent.id);restoreSoon(paseo);});
+ lifecycle(server,'agent.turn.before',({agent},{paseo})=>{ports.invalidateAgent(agent.id);restoreSoon(paseo);});
+ lifecycle(server,'agent.turn.after',({agent,outcome})=>{
+  if(outcome.kind!=='completed')manager.tasks?.cancelParent(agent.id);
+ });
  handle(storageStateStatusRpc,async()=>manager.sharedStateStatus());
  handle(saveSharedStateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return manager.saveSharedState(workspaceId);});
  handle(applySharedStateRpc,async({workspaceId,sourcePath},{paseo})=>{await validate(paseo,workspaceId);return manager.applySharedState(workspaceId,sourcePath);});
@@ -150,10 +167,10 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
  // Deleting logins needs a complete, fresh listing: a workspace that is still there is refused.
  handle(deleteOrphanRpc,async({workspaceId},{paseo})=>{directory.invalidate();await manager.deleteOrphan(workspaceId,(await directory.list(paseo)).map(item=>item.id));directory.retire(workspaceId);return {deleted:true as const};});
  const invalidateAgent=(agent:{id:string;workspaceId:string|null})=>{agentDirectory.invalidate(agent.workspaceId??undefined);overview.invalidate();ports.invalidateAgent(agent.id);};
- server.on('agent.archived',({agent})=>{invalidateAgent(agent);});
- server.on('agent.closed',({agent})=>{invalidateAgent(agent);});
- server.on('agent.created',({agent},{paseo})=>{invalidateAgent(agent);restoreSoon(paseo);});
- server.on('workspace.created',()=>{directory.invalidate();overview.invalidate();});
- server.on('workspace.archived',async({workspace})=>{directory.retire(workspace.id);agentDirectory.invalidate(workspace.id);overview.invalidate();await manager.retireWorkspace(workspace.id);});
+ lifecycle(server,'agent.archive.after',({agent})=>{manager.tasks?.unbind(agent.id);invalidateAgent(agent);});
+ lifecycle(server,'agent.close.after',({agent})=>{manager.tasks?.unbind(agent.id);invalidateAgent(agent);});
+ lifecycle(server,'agent.create.after',({agent},{paseo})=>{invalidateAgent(agent);restoreSoon(paseo);});
+ lifecycle(server,'workspace.create.after',()=>{directory.invalidate();overview.invalidate();});
+ lifecycle(server,'workspace.archive.after',async({workspace})=>{directory.retire(workspace.id);agentDirectory.invalidate(workspace.id);overview.invalidate();await manager.retireWorkspace(workspace.id);});
  return async()=>{unhookAgentOpen?.();unsubscribeRuntimeSettings();locales.dispose();await manager.close();};
 }

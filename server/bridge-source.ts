@@ -3,16 +3,17 @@ import { bridgeBudgets, BUDGETS } from './budgets';
 import { MCP_ENVIRONMENT } from './runtime';
 import { BATCH_ALLOWED_TOOLS, CLICK_TARGET, EXTRA_TOOLS, OUTPUT_MODE, SNAPSHOT_FILTER_PROPERTIES, TABS_DESCRIPTION } from './inprocess-mcp';
 import { clickTarget, runBatch, validateBatch } from './mcp-steps';
+import { BROWSER_TASK_TOOL } from './browser-task';
 
 /**
  * The MCP bridge an Agent runs, written into the plugin's data directory so plugin bundling need not retain source files.
  * runtimeRoot is baked in: the bridge starts Playwright MCP only from that runtime directory.
  */
-export function bridgeScript(runtimeRoot:string):string{
+export function bridgeScript(runtimeRoot:string,budgets=BUDGETS):string{
  // Replacer functions: a "$" in a path must not be read as a replacement pattern.
  return bridgeSource
   .replace('__LIVE_BROWSER_RUNTIME_ROOT__',()=>JSON.stringify(runtimeRoot))
-  .replace('__LIVE_BROWSER_BUDGETS__',()=>JSON.stringify(bridgeBudgets(BUDGETS)))
+  .replace('__LIVE_BROWSER_BUDGETS__',()=>JSON.stringify(bridgeBudgets(budgets)))
   .replace('__LIVE_BROWSER_MCP_ENVIRONMENT__',()=>JSON.stringify(MCP_ENVIRONMENT))
   .replace('__LIVE_BROWSER_TEXT__',()=>JSON.stringify(bridgeMessages()));
 }
@@ -78,6 +79,12 @@ const lazyMode=cliArgs.includes('--lazy');
 function cliFlag(name){const index=cliArgs.indexOf(name);return index>=0&&index+1<cliArgs.length?cliArgs[index+1]:undefined;}
 const lazyWorkspaceId=cliFlag('--workspace')||basename(dirname(metadataPath));
 const lazyWorkspaceDir=cliFlag('--cwd');
+const taskParent=process.env.PASEO_LIVE_BROWSER_DELEGATE;
+const workerId=process.env.PASEO_LIVE_BROWSER_WORKER;
+const taskTool=${JSON.stringify(BROWSER_TASK_TOOL)};
+function withDelegation(catalog){
+ return taskParent&&!workerId?{...catalog,tools:[...catalog.tools,taskTool]}:catalog;
+}
 // What Playwright MCP writes (screenshots, request and console files, downloads) is for the daemon user alone, whatever
 // umask the Agent was started with.
 process.umask(0o077);
@@ -287,7 +294,7 @@ const fileTools=new Set(['browser_file_upload','browser_drop']);
 const responseParts=new Set(['response-headers','response-body']);
 // Arbitrary Node.js in the Playwright MCP process is not a browsing tool: it would outlive manual takeover and act as the daemon user.
 const unsafeTools=new Set(['browser_run_code_unsafe','browser_run_code']);
-const serverInstructions='This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for known steps (returnLastScreenshot:true attaches the last screenshot without filename), browser_click with target {role,name} for a unique exact match, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console: inspect with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const serverInstructions=(taskParent&&!workerId?'For an independent multi-step web task, use browser_task to delegate it to the browser Agent profile. Keep single actions and known browser_batch steps direct. ':'')+'This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for known steps (returnLastScreenshot:true attaches the last screenshot without filename), browser_click with target {role,name} for a unique exact match, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console: inspect with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
 const batchAllowedTools=new Set(${JSON.stringify([...BATCH_ALLOWED_TOOLS])});
 const snapshotFilterProperties=${JSON.stringify(SNAPSHOT_FILTER_PROPERTIES)};
 const extraTools=${JSON.stringify(EXTRA_TOOLS)};
@@ -522,12 +529,50 @@ async function ensureSessionMetadata(){
   return awaitMetadata(15000);
  }
 }
-async function callInProcessMcp(fresh,name,args){
+async function callInProcessMcp(fresh,name,args,signal){
  const timeoutMs=name==='browser_batch'&&Array.isArray(args?.steps)?Math.max(budgets.mcpCallMs+5000,args.steps.length*15000+30000):budgets.mcpCallMs+5000;
- const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args}),signal:AbortSignal.timeout(timeoutMs)});
+ const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args,workerId,...(name==='browser_task'?{taskParent}:{})}),signal:signal||AbortSignal.timeout(timeoutMs)});
  const data=await response.json();
  if(!response.ok)throw new Error(data?.error||text('callFailed'));
  return data;
+}
+// MCP clients can end a call after one minute. Keep one request open to the daemon and
+// let this bridge collect it in short waits, without replaying the task or its writes.
+let delegation;
+async function browserTask(message,args){
+ if(!taskParent||workerId)return refusal(message.id,text('unsupportedTool',{name:'browser_task'}));
+ if(args.taskId!==undefined){
+  if(!delegation||args.taskId!==delegation.id||Object.keys(args).some(key=>key!=='taskId'&&key!=='cancel')||
+     (args.cancel!==undefined&&typeof args.cancel!=='boolean'))return refusal(message.id,'Unknown browser task or invalid continuation. Do not repeat any writes.');
+  if(args.cancel)delegation.controller.abort();
+ }else{
+  if(delegation)return refusal(message.id,'Collect the current browser task first with taskId '+delegation.id+'.');
+  const controller=new AbortController();
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(510000)]);
+  const run=async()=>{
+   const fresh=await ensureSessionMetadata();
+   signal.throwIfAborted();
+   if(fresh.mcpMode!=='inprocess')throw new Error('browser_task requires the in-process Live Browser runtime.');
+   return callInProcessMcp(fresh,'browser_task',args,signal);
+  };
+  const job={id:randomUUID(),controller};
+  delegation=job;
+  job.result=run().catch(error=>({isError:true,...textResult(signal.aborted?'Browser task stopped. Check the page before retrying.':error.message||text('callFailed'))}))
+   .finally(()=>{job.expiry=setTimeout(()=>{if(delegation===job)delegation=undefined;},120000);job.expiry.unref();});
+ }
+ const job=delegation;
+ job.requestId=message.id;
+ let timer;
+ try{
+  const wait=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),budgets.taskWaitMs);});
+  const result=await Promise.race([job.result,wait]);
+  if(result){
+   clearTimeout(job.expiry);delegation=undefined;
+   send({jsonrpc:'2.0',id:message.id,result});
+  }else{
+   send({jsonrpc:'2.0',id:message.id,result:textResult({status:'running',taskId:job.id,next:'Call browser_task with only this taskId to wait for the result.'})});
+  }
+ }finally{clearTimeout(timer);job.requestId=undefined;}
 }
 async function handle(message){
  if(!message.method){child?.stdin.write(JSON.stringify(message)+'\n');return;}
@@ -558,7 +603,7 @@ async function handle(message){
    if(message.id!==undefined){
     if(message.method==='tools/list'){
      const live=await fetchLiveToolsFromGate();
-     send({jsonrpc:'2.0',id:message.id,result:live||lazyIdleResults['tools/list']()});
+     send({jsonrpc:'2.0',id:message.id,result:withDelegation(live||lazyIdleResults['tools/list']())});
     }else{
      send(Object.hasOwn(lazyIdleResults,message.method)
       ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
@@ -579,7 +624,7 @@ async function handle(message){
     if(message.id!==undefined){
      if(message.method==='tools/list'){
       const live=running&&fresh?.mcpMode==='inprocess'?await fetchLiveToolsFromGate():null;
-      send({jsonrpc:'2.0',id:message.id,result:live||lazyIdleResults['tools/list']()});
+      send({jsonrpc:'2.0',id:message.id,result:withDelegation(live||lazyIdleResults['tools/list']())});
      }else{
       send(Object.hasOwn(lazyIdleResults,message.method)
        ?{jsonrpc:'2.0',id:message.id,result:lazyIdleResults[message.method]()}
@@ -596,6 +641,7 @@ async function handle(message){
  }
  const name=message.params?.name;
  const args=message.params?.arguments||{};
+ if(name==='browser_task')return browserTask(message,args);
  // In-process control plane: zero @playwright/mcp child processes, zero URL/title tab guessing.
  if(lazyMode||metadata?.mcpMode==='inprocess'){
   try{
@@ -707,9 +753,12 @@ input.on('line',line=>{
  let value;try{value=JSON.parse(line);}catch{return;}
  // Replies to child-initiated requests must not sit behind the request waiting on them.
  if(!value.method){child?.stdin.write(JSON.stringify(value)+'\n');return;}
+ if(value.method==='notifications/cancelled'&&delegation&&delegation.requestId===value.params?.requestId){
+  delegation.controller.abort();return;
+ }
  queue=queue.then(()=>handle(value)).catch(error=>{if(value.id!==undefined)send({jsonrpc:'2.0',id:value.id,error:{code:-32603,message:error.message}});});
 });
-async function shutdown(){if(ending)return;ending=true;stopChildReaper();child?.kill('SIGTERM');await control('disconnect').catch(()=>{});input.close();}
+async function shutdown(){if(ending)return;ending=true;delegation?.controller.abort();stopChildReaper();child?.kill('SIGTERM');await control('disconnect').catch(()=>{});input.close();}
 input.on('close',()=>{void shutdown();});
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{void shutdown().finally(()=>process.exit(0));});
 `;

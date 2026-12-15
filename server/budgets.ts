@@ -3,6 +3,8 @@
  * server works on each request, so it gets an answer instead of giving up while the server still holds a lease.
  */
 export const BUDGETS = {
+  /** One wait on a delegated task, shorter than a typical MCP client's tool deadline. */
+  taskWaitMs: 40_000,
   /** Bridge: acquire, validate, release and disconnect requests. */
   controlMs: 5_000,
   /** Server: work behind one acquire, validate or release request. */
@@ -41,6 +43,7 @@ export type Budgets = typeof BUDGETS;
 
 /** The subset the bridge script receives. */
 export const bridgeBudgets = (budgets: Budgets = BUDGETS) => ({
+  taskWaitMs: budgets.taskWaitMs,
   controlMs: budgets.controlMs, readMs: budgets.readMs, tabsMs: budgets.tabsMs, mcpCallMs: budgets.mcpCallMs, mcpInternalMs: budgets.mcpInternalMs,
   processCheckMs: budgets.processCheckMs,
 });

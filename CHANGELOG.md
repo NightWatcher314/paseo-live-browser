@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 主会话可以通过 `browser_task` 将网页任务委派给使用 `browser` profile 的临时子 Agent，取回简短结果和关键截图。子 Agent 复用当前工作区的浏览器。手动接管会停止委派，结束后自动归档子 Agent。
+
 ## 1.1.0 - 2026-12-15
 
 升级时会尝试从旧快照导入 Cookie。依赖本地存储或 IndexedDB 的网站可能需要重新登录。

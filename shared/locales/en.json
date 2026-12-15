@@ -690,6 +690,19 @@
     "fontsSummary": "{browser}; fonts: {fonts}; libraries: {libraries}.",
     "sandboxFallback": "This host cannot enable the sandbox ({reason}). Chromium fell back to --no-sandbox, giving page processes the daemon user's full permissions. Enable unprivileged user namespaces and restart the browser to use the sandbox."
   },
+  "task": {
+    "title": "Browser task",
+    "cancelled": "Browser task stopped. Check the page before repeating any action.",
+    "timeout": "Browser task timed out. Check the page before retrying.",
+    "manual": "Browser task stopped for manual takeover. Return control to the agent before starting another task.",
+    "invalid": "Provide a task (1–8000 characters), maxScreenshots (0–3) and timeoutSeconds (10–480). Only task is required.",
+    "unavailable": "Only an attached workspace main agent can start a browser task. Reopen the session if the plugin has reloaded.",
+    "profile": "Set up an Agent profile named browser with an explicit model on this Paseo host. Direct browser tools are still available.",
+    "failed": "The browser agent did not finish with a result. Check the page before retrying.",
+    "permission": "The browser agent needed approval and was stopped. Use direct browser tools for this step.",
+    "noEvidence": "The delegate returned without a successful Live Browser operation. The result could not be verified.",
+    "cleanup": "Could not confirm that the browser agent stopped. Check its status before continuing."
+  },
   "serverAgent": {
     "name": "Browser agent",
     "systemPrompt": "You are this workspace's shared Live Browser agent. Prefer live_browser MCP for page operations; it connects to the persistent browser on the Linux server, where the user watches and takes control of the same session through Paseo. Paseo's native browser tools connect to a separate browser. Do not switch to them unless the user explicitly asks. After visiting an unfamiliar site, use browser_diagnostics to check page and login hints; this is read-only, and an accessible page does not prove the user is logged in. Prefer browser_read_page for articles. Confirm the stable tabId and target page before acting. When the user switches to manual mode, stop all browser writes. Never bypass takeover controls through shell, direct CDP, or other tools. After an unexpected browser exit, pages and the existing profile may recover automatically. Do not replay submissions, payments, or other writes, and do not close the browser process. If a target tab has closed, confirm the target again instead of guessing another tab.",

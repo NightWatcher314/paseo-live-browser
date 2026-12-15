@@ -30,6 +30,8 @@ Live Browser 在 Paseo daemon 所在的机器上按登录配置运行无头 Chro
 
 ## 浏览器 Agent
 
+为 Paseo 添加名为 `browser` 的 Agent profile 并指定模型后，工作区主 Agent 可以用 `browser_task` 委派多步检查。临时子 Agent 使用该 profile 的权限和当前工作区的浏览器，向主会话返回结果和关键截图。手动接管会停止任务。Paseo 在任务结束后归档子 Agent 并保留历史。详见[委派浏览器任务](README.zh-CN.md#委派浏览器任务)。
+
 开启「自动挂载到工作区主 Agent」（默认开启）时，每个交互式工作区 Agent 打开时都会获得 `live_browser` MCP 服务器；子 Agent 只在开启「同时挂载到子 Agent」时获得。Agent 调用浏览器工具之前，bridge 自己应答 MCP 的探测和列表请求，不会启动浏览器。另外，「⋯ → 连接浏览器 Agent」会用你选择的 Agent Profile 创建一个专用 Agent 并发送一条简短的准备消息；已关闭的浏览器 Agent 会被复用。
 
 `live_browser` 是经插件 bridge 转接的 Playwright MCP，这个 bridge：

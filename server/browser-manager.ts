@@ -13,6 +13,7 @@ import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, Brows
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
 import { DEFAULT_RUNTIME_SETTINGS, resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
+import { BrowserTasks } from './browser-task';
 import { maintainArtifacts } from './artifacts';
 import { readPageContent } from './reading';
 import { BrowserActivityLog, type ActivityPage } from './activity';
@@ -55,7 +56,7 @@ type PageState={documentKey?:string;loaderId?:string;mainFrameId?:string;opened:
 type FrameTree={frame:{id?:string;loaderId:string;url:string;urlFragment?:string};childFrames?:FrameTree[]};
 /** Frame id → loader for every frame in these trees. */
 function loadersIn(nodes:FrameTree[]|undefined,into=new Map<string,string>()):Map<string,string>{for(const node of nodes??[]){if(node.frame.id&&node.frame.loaderId)into.set(node.frame.id,node.frame.loaderId);loadersIn(node.childFrames,into);}return into;}
-type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;output?:unknown;profileName?:string;reload?:boolean;filename?:string;destRelativePath?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string;name?:string;arguments?:Record<string,unknown>;holdId?:string};
+type ControlInput={workspaceId?:string;workspaceDirectory?:string;owner?:string;pid?:number;write?:boolean;leaseId?:string;tabId?:string;tabIndex?:number;createTab?:boolean;closeTab?:boolean;mode?:string;selector?:string;query?:string;maxChars?:number;action?:string;output?:unknown;profileName?:string;reload?:boolean;filename?:string;destRelativePath?:string;url?:unknown;toolName?:string;tabAction?:string;failed?:boolean;dialogId?:string;accept?:boolean;promptText?:string;name?:string;arguments?:Record<string,unknown>;holdId?:string;taskParent?:string;workerId?:string};
 /** label: the workspace's name when it was last seen, so its leftovers stay recognisable after the workspace is gone. */
 type SavedState={version:2;desiredRunning:boolean;mode:BrowserSession['mode'];width:number;height:number;tabs:SavedTab[];settings:BrowserSettings;recoveryCount:number;lastRecoveredAt:number|null;lastFailure:string|null;recoveryAttempts:number[];devicePreset?:BrowserDevicePreset|'custom';label?:string|null;profileName?:string;forkedFrom?:string|null};
 /** One shared native Chromium instance per named profile (e.g. "default"). Multiple workspaces share it via isolated tab groups. */
@@ -127,6 +128,7 @@ function normalizeProfileName(raw:unknown):string{
 }
 
 export class BrowserManager{
+ readonly tasks=new BrowserTasks(this);
  readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly gatePath:string;readonly sharedStatePath:string;readonly profilesDir:string;
  private stopText:()=>void;
  private sessions=new Map<string,LiveSession>();private runtimes=new Map<string,ProfileRuntime>();private runtimeStarts=new Map<string,Promise<ProfileRuntime>>();private runtimeGeneration=0;private ssoHolds=new Map<string,{profileName:string;timer:ReturnType<typeof setTimeout>}>();
@@ -231,7 +233,7 @@ export class BrowserManager{
  }
  private touch(session:LiveSession):void{session.lastActiveAt=this.now();}
  private isHibernated(session:LiveSession):boolean{return session.status==='idle'&&session.desiredRunning&&!session.starting&&!session.recoveryTimer;}
- private isSessionProtected(session:LiveSession):boolean{return this.agentBusy(session)||this.viewerCount(session)>0||session.manualOps>0||Boolean(session.starting)||session.stopping;}
+ private isSessionProtected(session:LiveSession):boolean{return this.tasks.busy(session.workspaceId)||this.agentBusy(session)||this.viewerCount(session)>0||session.manualOps>0||Boolean(session.starting)||session.stopping;}
  private async hibernateSession(session:LiveSession):Promise<boolean>{
   if(this.disposed||session.status!=='running'||this.isSessionProtected(session))return false;
   try{await this.stopSession(session,true);return true;}catch{return false;}
@@ -386,7 +388,7 @@ export class BrowserManager{
  private async ensureGate():Promise<void>{
   if(this.disposed)throw new Error(t('serverError.pluginClosing'));if(this.gateEndpoint)return;if(this.gateStarting)return this.gateStarting;
   this.gateStarting=(async()=>{
-   await ensurePrivateDirectory(this.dataRoot,t('runtime.dataDirectory'));await this.atomicPrivate(this.bridgePath,bridgeScript(this.runtimeRoot));
+   await ensurePrivateDirectory(this.dataRoot,t('runtime.dataDirectory'));await this.atomicPrivate(this.bridgePath,bridgeScript(this.runtimeRoot,this.budgets));
    const server=createServer((request,response)=>{void this.handleControl(request,response);});this.gate=server;
    await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});});
    const address=server.address();if(!address||typeof address==='string')throw new Error(t('serverError.controlStartFailed'));this.gateEndpoint=`http://127.0.0.1:${address.port}`;
@@ -486,8 +488,25 @@ export class BrowserManager{
    if(session.status!=='running'||session.stopping){reply(409,{error:t('serverError.notReady')});return;}
    if(!input.owner||typeof input.owner!=='string'||!Number.isInteger(input.pid)||input.pid!<=0){reply(400,{error:t('serverError.invalidOwner')});return;}
    this.purgeLeases(session);this.touch(session);const route=request.url;
+   if(route==='/mcp/call'&&input.name==='browser_task'){
+    if(input.workerId||!input.taskParent)throw new Error(t('task.unavailable'));
+    if(session.mode!=='agent')throw new Error(t('task.manual'));
+    if(this.agentBusy(session)||session.manualOps>0)throw new Error(t('serverError.otherOperation'));
+    const call=new AbortController();
+    response.once('close',()=>{if(!response.writableFinished)call.abort();});
+    if(response.destroyed)return;
+    this.notifyAgentActivity(session);
+    reply(200,await this.tasks.run(session.workspaceId,input.taskParent,input.arguments,call.signal));
+    return;
+   }
+   if(route!=='/disconnect'&&route!=='/release'&&!this.tasks.permits(session.workspaceId,input.workerId)){
+    throw new Error(input.workerId?t('task.cancelled'):t('serverError.otherOperation'));
+   }
    if(route==='/mcp/call'){
-    reply(200,await this.handleInProcessMcpCall(session,input));return;
+    if(input.workerId&&input.name==='browser_profile'&&!['current','list'].includes(String(input.arguments?.action??'list')))throw new Error(t('task.unavailable'));
+    const result=await this.handleInProcessMcpCall(session,input);
+    if(input.workerId)this.tasks.observe(session.workspaceId,input.workerId,input.name??'',result);
+    reply(200,result);return;
    }
    if(route==='/read'){this.notifyAgentActivity(session);reply(200,await this.read(session.workspaceId,readPageInputSchema.parse({...input,workspaceId:session.workspaceId}),'agent'));return;}
    if(route==='/diagnostics'){this.notifyAgentActivity(session);reply(200,await this.diagnostics(session.workspaceId,'agent'));return;}
@@ -631,7 +650,8 @@ export class BrowserManager{
   if(activeIdx<0)throw new Error(t('serverError.targetClosed'));
   await host.selectTabIndex(activeIdx,this.budgets.mcpInternalMs);
  }
- private checkBatchLease(session:LiveSession,lease:Lease):void{
+ private checkBatchLease(session:LiveSession,lease:Lease,workerId?:string):void{
+  if(workerId&&!this.tasks.permits(session.workspaceId,workerId))throw new Error(t('task.cancelled'));
   if(session.mode!=='agent'||lease.interrupted)throw new Error(t('serverError.manualStoppedWrite'));
   this.purgeLeases(session);
   if(session.leases.get(lease.id)!==lease||session.stopping)throw new Error(t('serverError.leaseExpired'));
@@ -689,9 +709,9 @@ export class BrowserManager{
     try{
      const host=this.ensureMcpHost(session);
      await this.selectActiveTabInMcp(session,host);
-     const result=await runBatch(args,async(tool,input)=>{
-      this.checkBatchLease(session,lease);
-      let forwarded=normalizeMcpToolArgs(tool,input);
+     const result=await runBatch(args,async(tool,stepInput)=>{
+      this.checkBatchLease(session,lease,input.workerId);
+      let forwarded=normalizeMcpToolArgs(tool,stepInput);
       if(tool==='browser_read_page'){
        const parsed=readPageInputSchema.safeParse({...forwarded,workspaceId:session.workspaceId});
        if(!parsed.success)return failOut(parsed.error.message);
@@ -710,7 +730,7 @@ export class BrowserManager{
       const raw=await host.callTool(tool,stepArgs,this.budgets.mcpCallMs);
       return snapshotOpts&&!raw.isError?applySnapshotFilter(raw,snapshotOpts):raw;
      });
-     this.checkBatchLease(session,lease);
+     this.checkBatchLease(session,lease,input.workerId);
      failedAny=result.isError===true;
      return result;
     }finally{
@@ -754,6 +774,8 @@ export class BrowserManager{
     tabId=entries[args.index];
    }
    await this.syncPages(session);
+   if(!this.tasks.permits(session.workspaceId,input.workerId))return failOut(input.workerId?t('task.cancelled'):t('serverError.otherOperation'));
+   if((write||sensitive)&&session.mode!=='agent')return failOut(write?t('serverError.manualWrite'):MANUAL_READ());
    if(createTab&&session.pages.size>=session.settings.maxTabs)return failOut(t('serverError.maxTabsAgent',{count:session.settings.maxTabs}));
    const target=tabId?this.requirePage(session,tabId):this.activePage(session);
    if(closeTab&&tabId&&session.pageState.get(tabId)?.pinned)return failOut(t('serverError.pinnedPanelClose'));
@@ -771,6 +793,9 @@ export class BrowserManager{
     }
     const host=this.ensureMcpHost(session);
     await this.selectActiveTabInMcp(session,host);
+    if(input.workerId&&!this.tasks.permits(session.workspaceId,input.workerId))throw new Error(t('task.cancelled'));
+    if(write&&(session.mode!=='agent'||lease.interrupted))throw new Error(t('serverError.manualStoppedWrite'));
+    if(sensitive&&session.mode!=='agent')throw new Error(MANUAL_READ());
     const rawResult=await host.callTool(name,forwarded,this.budgets.mcpCallMs);
     const result=snapshotOpts&&rawResult.isError!==true?applySnapshotFilter(rawResult,snapshotOpts):rawResult;
     failed=result.isError===true;
@@ -1984,6 +2009,7 @@ export class BrowserManager{
  }
  private changeMode(session:LiveSession,mode:LiveSession['mode']):void{
   if(session.mode===mode)return;
+  if(mode==='manual')this.tasks.cancel(session.workspaceId,t('task.manual'));
   // A quick handoff back to Agent must not restart a partially executed batch.
   if(mode==='manual')for(const lease of session.leases.values())if(lease.write)lease.interrupted=true;
   this.endInputStream(session);
@@ -2159,6 +2185,7 @@ export class BrowserManager{
  async setAgentId(workspaceId:string,agentId:string|null):Promise<void>{const session=this.session(workspaceId);session.agentId=agentId;await this.atomicPrivate(path.join(path.dirname(this.metadataPath(workspaceId)),'agent.json'),JSON.stringify({agentId})+'\n');}
  async getAgentId(workspaceId:string):Promise<string|null>{const session=this.session(workspaceId);await this.load(session);return session.agentId;}
  private async stopSession(session:LiveSession,preserveDesired:boolean):Promise<void>{
+  this.tasks.cancel(session.workspaceId);
   if(session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;}if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}
   this.rememberTabs(session);session.stopping=true;if(!preserveDesired)session.desiredRunning=false;session.activity.failRunning(true);session.leases.clear();let persistenceError:unknown;try{await this.persist(session);}catch(error){persistenceError=error;}
   const mcpHost=session.mcpHost;session.mcpHost=undefined;
@@ -2262,6 +2289,7 @@ export class BrowserManager{
   await this.retireWorkspace(workspaceId);
  }
  async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);
+  await this.tasks.close();
   for(const hold of this.ssoHolds.values())clearTimeout(hold.timer);this.ssoHolds.clear();
   // A session that never ran in this process has nothing to stop: writing its state would recreate a removed directory.
   await Promise.allSettled([...this.sessions.values()].filter(session=>session.child||session.starting||session.recoveryTimer||session.status!=='idle').map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));

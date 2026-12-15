@@ -6,15 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import type { PluginServerContext } from '@getpaseo/plugin/server';
+import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server';
 import { DEFAULT_HOME_URL, resolveHomeUrl } from '../shared/fork-settings';
 import { BrowserManager } from '../server/browser-manager';
 import { buildCjkFontsConf, chromiumArguments, isHeadlessShellPath } from '../server/runtime';
 import { TestBrowserManager } from './manual-action';
 
-function connectBridge(bridgePath: string, args: string[]) {
-  const child = spawn(process.execPath, [bridgePath, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+function connectBridge(bridgePath: string, args: string[], env: Record<string, string> = {}) {
+  const child = spawn(process.execPath, [bridgePath, ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
   let nextId = 1;
   let stderr = '';
@@ -42,7 +42,7 @@ function connectBridge(bridgePath: string, args: string[]) {
     child.once('exit', () => resolve());
     child.kill('SIGTERM');
   });
-  return { request, notify, close, stderr: () => stderr };
+  return { request, notify, close, stderr: () => stderr, get nextId() { return nextId; } };
 }
 
 test('chromiumArguments emits --headless=new and anti-automation flag for full Chrome', () => {
@@ -133,6 +133,160 @@ test('agent.open.before injects lazy live_browser MCP for interactive workspace 
   } finally {
     await cleanup();
   }
+});
+
+test('browser_task uses a separate bridge and the same tab, returns real inline images and stops between batch steps', { timeout: 45000 }, async t => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'live-browser-task-'));
+  const manager = new TestBrowserManager({ dataRoot, engine: 'system-chrome', homeUrl: 'about:blank' });
+  await manager.prepareBridge();
+  const workspace = 'ws-task';
+  const args = [manager.metadataPath(workspace), '--lazy', '--workspace', workspace];
+  type Paseo = PluginHandlerContext['paseo'];
+  type Launch = Parameters<ReturnType<Paseo['workspaces']['ref']>['agents']['create']>[0];
+  let launched = 0, archived = 0;
+  const workers: ReturnType<typeof connectBridge>[] = [];
+  let onBatch!: () => void;
+  let batchResult: Promise<any> | undefined;
+  const create = async ({config}: Launch) => {
+    launched++;
+    const mcp = config.mcpServers!.live_browser;
+    assert.equal(mcp.type, 'stdio');
+    const worker = connectBridge(mcp.args![0], mcp.args!.slice(1), mcp.env);
+    workers.push(worker);
+    await worker.request('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+    worker.notify('notifications/initialized');
+    return {
+      run: async (prompt: string) => {
+        const catalog = await worker.request('tools/list');
+        assert(!catalog.tools.some((tool: {name:string}) => tool.name === 'browser_task'));
+        const recursive = await worker.request('tools/call', { name: 'browser_task', arguments: { task: 'nested' } });
+        assert.equal(recursive.isError, true);
+        if (prompt === 'verify') {
+          const result = await worker.request('tools/call', { name: 'browser_batch', arguments: {
+            steps: [
+              { tool: 'browser_evaluate', arguments: { function: '() => { document.title="shared result"; return "intermediate details"; }' } },
+              { tool: 'browser_take_screenshot', arguments: { type: 'jpeg', scale: 'css' } },
+            ], returnLastScreenshot: true,
+          }});
+          assert(!result.isError);
+          return { status: 'idle', lastMessage: 'done' };
+        }
+        batchResult = worker.request('tools/call', { name: 'browser_batch', arguments: { steps: [
+          { tool: 'browser_evaluate', arguments: { function: '() => { document.title="first step"; }' }, delayMs: 900 },
+          { tool: 'browser_evaluate', arguments: { function: '() => { document.title="must not run"; }' } },
+        ] } });
+        onBatch();
+        await batchResult;
+        return { status: 'idle', lastMessage: 'unexpected completion' };
+      },
+      archive: async () => { archived++; },
+    };
+  };
+  const paseo = {
+    agents: { ref: (id: string) => ({ id }) },
+    workspaces: { ref: () => ({ agents: { create } }) },
+    config: { get: async () => ({ config: { agentProfiles: [{ id: 'browser', provider: 'codex', model: 'test' }] } }) },
+  } as unknown as Paseo;
+  const parent = connectBridge(manager.bridgePath, args, { PASEO_LIVE_BROWSER_DELEGATE: manager.tasks.bind(paseo, 'parent', workspace) });
+  const other = connectBridge(manager.bridgePath, args);
+  t.after(async () => {
+    await Promise.all([parent, other, ...workers].map(bridge => bridge.close()));
+    await manager.close();
+    await rm(dataRoot, {recursive: true, force: true});
+  });
+  for (const bridge of [parent, other]) {
+    await bridge.request('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+    bridge.notify('notifications/initialized');
+    const catalog = await bridge.request('tools/list');
+    assert.equal(catalog.tools.filter((tool: {name:string}) => tool.name === 'browser_task').length, bridge === parent ? 1 : 0);
+  }
+  assert.equal((await manager.state(workspace)).status, 'idle');
+  const run = (task: string) => parent.request('tools/call', { name: 'browser_task', arguments: { task } });
+  const verified = await run('verify');
+  assert.equal(verified.content.length, 2, JSON.stringify(verified).slice(0, 300));
+  assert.deepEqual(verified.content[0], { type: 'text', text: 'done' });
+  assert.equal(verified.content[1].mimeType, 'image/jpeg');
+  assert.equal(Buffer.from(verified.content[1].data, 'base64').subarray(0,3).toString('hex'), 'ffd8ff');
+  assert.equal((await manager.state(workspace)).title, 'shared result');
+  assert.equal(archived, 1);
+  for (const cause of ['cancel', 'manual']) {
+    const started = new Promise<void>(resolve => { onBatch = resolve; });
+    const id = parent.nextId;
+    const pending = run(cause);
+    await started;
+    const deadline = Date.now() + 4000;
+    while ((await manager.state(workspace)).title !== 'first step' && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal((await manager.state(workspace)).title, 'first step');
+    assert.equal((await other.request('tools/call', { name: 'browser_tabs', arguments: { action: 'new' } })).isError, true);
+    if (cause === 'cancel') parent.notify('notifications/cancelled', { requestId: id });
+    else await manager.action(workspace, { kind: 'mode', mode: 'manual' });
+    assert.equal((await pending).isError, true);
+    assert.equal((await batchResult).isError, true);
+    assert.equal((await manager.state(workspace)).title, 'first step');
+    if (cause === 'manual') {
+      assert.equal((await run('blocked')).isError, true);
+      assert.equal((await manager.state(workspace)).mode, 'manual');
+      await manager.action(workspace, { kind: 'mode', mode: 'agent' });
+    }
+    assert.equal((await parent.request('tools/call', {name:'browser_evaluate', arguments:{function:'() => { document.title="ready"; }'}})).isError, undefined);
+  }
+  assert.equal(launched, 3);
+  assert.equal(archived, 3);
+});
+
+test('browser_task wait, resume and cancel keep a single launch and reject stale handles', { timeout: 20000 }, async t => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'live-browser-wait-'));
+  const manager = new TestBrowserManager({ dataRoot, engine: 'system-chrome', budgets: { taskWaitMs: 150 } });
+  const ws = 'ws-wait';
+  await manager.ensureStartedForAgent(ws);
+  let launches = 0, archived = 0;
+  let finish!: () => void;
+  const create = async ({ config }: { config: { mcpServers: { live_browser: { env: Record<string, string> } } } }) => {
+    launches++;
+    return {
+      run: () => new Promise(resolve => {
+        const worker = config.mcpServers.live_browser.env.PASEO_LIVE_BROWSER_WORKER;
+        manager.tasks.observe(ws, worker, 'browser_snapshot', { content: [] });
+        finish = () => resolve({ status: 'idle', lastMessage: 'completed once' });
+      }),
+      archive: async () => { archived++; },
+    };
+  };
+  const paseo = {
+    agents: { ref: (id: string) => ({ id }) },
+    workspaces: { ref: () => ({ agents: { create } }) },
+    config: { get: async () => ({ config: { agentProfiles: [{ id: 'browser', provider: 'codex', model: 'test' }] } }) },
+  } as unknown as PluginHandlerContext['paseo'];
+  const bridge = connectBridge(manager.bridgePath, [manager.metadataPath(ws), '--lazy'], {
+    PASEO_LIVE_BROWSER_DELEGATE: manager.tasks.bind(paseo, 'parent', ws),
+  });
+  t.after(async () => {
+    await bridge.close();
+    await manager.close();
+    await rm(dataRoot, {recursive: true, force: true});
+  });
+  await bridge.request('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+  bridge.notify('notifications/initialized');
+  const call = (args: Record<string, unknown>) => bridge.request('tools/call', {name:'browser_task', arguments:args});
+  const first = JSON.parse((await call({task:'verify once'})).content[0].text);
+  assert.equal(first.status, 'running');
+  assert.ok(first.taskId);
+  assert.equal((await call({task:'duplicate'})).isError, true);
+  assert.equal((await call({taskId:'unknown'})).isError, true);
+  assert.deepEqual(JSON.parse((await call({taskId:first.taskId})).content[0].text), first);
+  assert.equal(launches, 1);
+  finish();
+  assert.equal((await call({taskId:first.taskId})).content[0].text, 'completed once');
+  assert.equal((await call({taskId:first.taskId})).isError, true);
+  assert.equal(archived, 1);
+  const second = JSON.parse((await call({task:'stop this one'})).content[0].text);
+  assert.notEqual(second.taskId, first.taskId);
+  assert.equal((await call({taskId:second.taskId,cancel:true})).isError, true);
+  const deadline = Date.now() + 3000;
+  while (manager.tasks.busy(ws) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(launches, 2);
+  assert.equal(archived, 2);
+  assert.equal(manager.tasks.busy(ws), false);
 });
 
 test('lazy bridge lists tools without booting Chromium, auto-boots on first call, runs browser_batch, enforces manual takeover, and supports system-chrome + shared state', async () => {

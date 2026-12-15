@@ -93,6 +93,23 @@ Use `browser_batch` for up to 30 known steps on the active tab. This example ope
 - Both `browser_tabs` and `browser_batch` default to compact replies. Pass `output:"full"` for the complete session or intermediate action text. Batch steps report a zero-based index, tool and status. Text over 4,000 characters is marked as truncated. The reader keeps its own `maxChars` limit and returns intact JSON.
 - A failed step stops the batch by default. `stopOnError:false` lets later steps run after ordinary tool errors. Manual takeover always cancels pending steps. Check what already ran before retrying, including any planned restore steps.
 
+### Delegate a browser task
+
+For a multi-step check that requires judgment, the main workspace agent can call `live_browser.browser_task`. In **Paseo → Settings → Host → Agent profiles**, create a profile named `browser` and choose its model and permissions. The plugin uses the profile with ID `browser` first, then one named `browser`. It never falls back to the first profile. Delegation uses the in-process browser runtime and Paseo background agents (tested on 0.21.3).
+
+```json
+{
+  "task": "On the active pricing tab, compare monthly and annual billing. Report the two prices and capture each view. Do not subscribe.",
+  "maxScreenshots": 2
+}
+```
+
+The child uses the same tabs and login state. It gets the task and the profile instructions, so include the target, constraints and expected result. It runs with the selected profile's permissions. The plugin asks it to use only Live Browser tools. Its provider may also offer other tools. Paseo archives the child after the run and retains its history. The panel's linked agent stays unchanged.
+
+- The main agent receives a short answer and up to `maxScreenshots` inline screenshots (default 1, range 0–3). Use 0 for text only. Only screenshots taken by the child are included. The bridge keeps the most recent distinct images up to 2 million base64 characters each.
+- After 40 seconds the tool can return `running` and a `taskId`. Call `browser_task` again on the same connection with just `{"taskId":"…"}` to collect the result, or add `"cancel":true` to stop. A completed result expires after two minutes. `timeoutSeconds` limits the whole run (default 180, range 10–480).
+- One task owns the workspace browser at a time. Manual takeover stops the task. Check the page before retrying because completed actions persist. Direct browser tools remain available between tasks. The worker cannot delegate another browser task.
+
 ## Settings
 
 **Settings → Plugins → Live Browser → Runtime & agents**
