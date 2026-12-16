@@ -2080,11 +2080,11 @@ export class BrowserManager{
   try{
    if(entering)await this.persist(session);
    const deadline=Date.now()+this.budgets.takeoverWaitMs;
-  while(this.agentBusy(session)){if(Date.now()>=deadline)throw new Error(t('serverError.takeoverBusy'));await sleep(100);}
-  await this.syncPages(session);const current=this.activePage(session);if(current)await this.refreshDocumentRevision(session,current);
-  if(!current||place()!==expected||busyClick||(click&&revision!==session.viewRevision))throw new Error(t('serverError.takeoverPageChanged'));
-  const context=this.manualContext(session);
-  return await this.action(workspaceId,action.then,{tabId:context.activeId!,viewRevision:context.viewRevision,...(context.inputScope?{inputScope:context.inputScope}:{})});
+   while(this.agentBusy(session)){if(Date.now()>=deadline)throw new Error(t('serverError.takeoverBusy'));await sleep(100);}
+   await this.syncPages(session);const current=this.activePage(session);if(current)await this.refreshDocumentRevision(session,current);
+   if(!current||place()!==expected||busyClick||(click&&revision!==session.viewRevision))throw new Error(t('serverError.takeoverPageChanged'));
+   const context=this.manualContext(session);
+   return await this.action(workspaceId,action.then,{tabId:context.activeId!,viewRevision:context.viewRevision,...(context.inputScope?{inputScope:context.inputScope}:{})});
   }catch(error){
    if(handoff&&session.handoff===handoff)this.holdManual(session);
    throw error;

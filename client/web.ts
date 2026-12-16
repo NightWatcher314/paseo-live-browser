@@ -305,6 +305,10 @@ export function bindFramePointer(
     }
   };
 
+  // Outside the frame only a drag that started inside belongs to the remote page.
+  const continueDrag = (event: PointerEventShape) => {
+    if (downAt) onPointerMove(event);
+  };
   const finishDrag = (event: PointerEventShape) => {
     if (!downAt) return;
     const wasDragging = dragging;
@@ -317,14 +321,14 @@ export function bindFramePointer(
 
   element.addEventListener('pointerdown', onPointerDown);
   element.addEventListener('pointermove', onPointerMove);
-  doc?.addEventListener('pointermove', onPointerMove);
+  doc?.addEventListener('pointermove', continueDrag);
   doc?.addEventListener('pointerup', finishDrag);
   doc?.addEventListener('pointercancel', finishDrag);
 
   return () => {
     element.removeEventListener('pointerdown', onPointerDown);
     element.removeEventListener('pointermove', onPointerMove);
-    doc?.removeEventListener('pointermove', onPointerMove);
+    doc?.removeEventListener('pointermove', continueDrag);
     doc?.removeEventListener('pointerup', finishDrag);
     doc?.removeEventListener('pointercancel', finishDrag);
   };

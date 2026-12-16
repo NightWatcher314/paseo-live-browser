@@ -79,14 +79,18 @@ test("fixed workspace opens All browsers on the standalone screen before switchi
   expect(errors).toEqual([]);
 });
 
-test("watching needs at most two chrome rows and switching browsers never writes", async ({ page }) => {
+test("watching uses two toolbar rows plus a single strip for multiple page tabs and switching never writes", async ({ page }) => {
   const errors = await open(page);
   await expect(page.getByTestId("live-browser-image")).toBeVisible();
   const chrome = await page.getByTestId("live-browser-toolbar").boundingBox();
   const surface = await page.getByTestId("live-browser-shell").boundingBox();
   const stage = await page.getByTestId("live-browser-stage").boundingBox();
-  expect(chrome!.height).toBeLessThanOrEqual(desktop(page) ? 82 : 50);
-  expect(stage!.height / surface!.height).toBeGreaterThan(desktop(page) ? 0.86 : 0.93);
+  const strip = desktop(page) ? await page.getByTestId("live-browser-web-tabs").boundingBox() : null;
+  if (desktop(page)) expect(strip?.height).toBe(34);
+  else await expect(page.getByTestId("live-browser-web-tabs")).toHaveCount(0);
+  const stripHeight = strip?.height ?? 0;
+  expect(chrome!.height - stripHeight).toBeLessThanOrEqual(desktop(page) ? 82 : 50);
+  expect(stage!.height / (surface!.height - stripHeight)).toBeGreaterThan(desktop(page) ? 0.86 : 0.93);
   await expect(page.getByRole("tab", { name: "Agent", exact: true })).toHaveAttribute("aria-selected", "true");
   if (desktop(page)) {
     await expect(page.getByTestId("live-browser-agent-toolbar")).toBeVisible();
@@ -134,7 +138,7 @@ test("mode switch sends one write per change, ignores the current mode and is in
 
 test("temporary control: a click counts down, locks using the same deadline and returns immediately on request", async ({ page }) => {
   const errors = await open(page, "?scenario=calm&theme=light");
-  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await expect(page.getByTestId("live-browser-frame")).toHaveAttribute("aria-busy", "false");
   await pressPicture(page, 145, 100, !desktop(page));
   const agent = page.getByTestId("live-browser-agent-mode"), manual = page.getByTestId("live-browser-manual");
   await expect(agent).toHaveAttribute("aria-label", "5 秒后交还 Agent");
@@ -154,7 +158,7 @@ test("temporary control: a click counts down, locks using the same deadline and 
 test("temporary control: scrolling renews the countdown and the daemon returns control without a client write", async ({ page }) => {
   const errors = await open(page, "?scenario=calm");
   const agent = page.getByTestId("live-browser-agent-mode");
-  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await expect(page.getByTestId("live-browser-frame")).toHaveAttribute("aria-busy", "false");
   const scroll = () => page.getByTestId("live-browser-frame").dispatchEvent("wheel", { deltaY: 140 });
   await scroll();
   await expect(agent).toHaveAttribute("aria-label", "3 秒后交还 Agent");
@@ -169,7 +173,7 @@ test("temporary control: scrolling renews the countdown and the daemon returns c
 
 test("temporary control: wheels during takeover are coalesced and an address draft holds control", async ({ page }) => {
   const errors = await open(page, "?scenario=calm");
-  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await expect(page.getByTestId("live-browser-frame")).toHaveAttribute("aria-busy", "false");
   await page.getByTestId("live-browser-frame").evaluate(frame => {
     for (let i = 0; i < 3; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: 70 }));
   });
@@ -187,7 +191,7 @@ test("temporary control: wheels during takeover are coalesced and an address dra
 
 test("temporary control: opening the keyboard or composing holds the page before sending any text", async ({ page }) => {
   const errors = await open(page, "?scenario=calm");
-  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await expect(page.getByTestId("live-browser-frame")).toHaveAttribute("aria-busy", "false");
   await pressPicture(page, 145, 100, !desktop(page));
   const manual = page.getByTestId("live-browser-manual");
   await expect(manual).toHaveText("保持手动");

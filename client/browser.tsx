@@ -458,7 +458,10 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       (event) => {
         if (!active || !alive.current) return;
         streamActiveRef.current = true;
+        const controlChanged = event.session && event.session.mode !== sessionRef.current?.mode;
         if (event.session) updateSession(event.session, event.sessionRevision ?? null);
+        // A static page may not repaint after a handoff. Obtain a picture bound to the new controller.
+        if (controlChanged && !event.frame && !frameRef.current) void refreshRef.current();
         const current = sessionRef.current;
         if (event.frame && frameInScope(event.frame, current)) {
           frameIdRef.current = event.frame.id;
@@ -806,6 +809,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const canClick = canType && frameReady;
   const canAutoTakeover = !!agentControlled && frameLive && !session?.dialog;
   const geometry = computeViewportLayout({ containerWidth: stageSize.width, containerHeight: stageSize.height, frameWidth: frame?.width || session?.width || 0, frameHeight: frame?.height || session?.height || 0 });
+  const allowHover = useRef(false);
+  allowHover.current = !paused && !sheet && manual && frameLive;
   const pointerGeometryRef = useRef({ geometry, width: frame?.width || session?.width || 0, height: frame?.height || session?.height || 0 });
   pointerGeometryRef.current = { geometry, width: frame?.width || session?.width || 0, height: frame?.height || session?.height || 0 };
   controllerRef.current = { canControl, canType, canAutoTakeover, scale: geometry.scale > 0 ? 1 / geometry.scale : 1 };
@@ -829,7 +834,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     };
     return bindFramePointer(frameNode, {
       onMove(point) {
-        if (!controllerRef.current.canControl) return;
+        if (!allowHover.current) return;
         const mapped = toCss(point);
         if (mapped) enqueueLive({ kind: 'move', x: mapped.x, y: mapped.y });
       },
@@ -1009,7 +1014,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const modeSwitch = hasBrowser ? <ModeSwitch theme={theme} compact={compactChrome} mode={session.mode} autoReturnAt={autoReturnAt} onExpire={confirmReturn} disabled={!running || !!busy} onChange={setMode} /> : null;
   const size = compactChrome ? 'md' : 'sm';
   // From Agent mode these stay usable: they open the takeover sheet first.
-  const navigable = !!running && !busy && (session?.mode === 'agent' || !session?.agentBusy);
+  // Navigation needs the displayed page as its target, including after a preceding navigation finishes.
+  const navigable = !!running && frameLive && !busy && (session?.mode === 'agent' || !session?.agentBusy);
   const back = <IconButton theme={theme} icon="ArrowLeft" label={t("browserUi.back")} size={size} disabled={!navigable} testID="live-browser-back" onPress={() => navigateOrTakeOver({ kind: 'back' }, t("browserUi.goingBack"))} />;
   const reload = <IconButton theme={theme} icon="RotateCw" label={t("browserUi.reloadPage")} size={size} disabled={!navigable} testID="live-browser-reload" onPress={() => navigateOrTakeOver({ kind: 'reload' }, t("browserUi.reloading"))} />;
   const addressField = <AddressField theme={theme} value={address} onChangeText={(value) => { addressDraft.current = editDraft(addressDraft.current, value, displayedRef.current); setAddress(value); }} onSubmit={navigate} editable={navigable} busy={!!busy} compact={compactChrome} onFocusChange={(focused) => { addressFocused.current = focused; if (focused && autoReturnAt) holdManual(autoReturnAt); if (!focused && !addressDraft.current.dirty && sessionRef.current) setAddress(sessionRef.current.url); }} />;
@@ -1069,7 +1075,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
           <IconButton theme={theme} icon="Plus" label={t("browserUi.openAnotherWorkspaceSBrowser")} size="sm" testID="live-browser-workspace-add" onPress={onPickWorkspace} />
           {!!session?.agentId && !!navigation && <Button theme={theme} label={session.agentAvailability === 'unavailable' ? t("browserUi.reconnectAgent") : t("browserUi.openAgent")} icon="Bot" size="sm" variant="ghost" tone={controlLooks.agent.hue} busy={openingAgent} accessibilityLabel={t("browserUi.openLinkedAgent2", { value1: linked?.title || t("browserUi.linkedAgent"), value2: agentStatus(linked) })} testID="live-browser-identity-open-agent" onPress={() => { void openConnectedAgent(); }} />}
         </View> : null}
-        {running && session.tabs.length > 0 ? <View testID="live-browser-web-tabs" style={{ flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: space.sm, gap: space.xs, backgroundColor: colors.surface1, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
+        {running && session.tabs.length > 1 ? <View testID="live-browser-web-tabs" style={{ flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: space.sm, gap: space.xs, backgroundColor: colors.surface1, ...(singleWorkspace ? null : { borderTopWidth: hairline, borderTopColor: colors.border }) }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ alignItems: 'center', gap: space.xs }}>
             {session.tabs.map((tab) => {
               const canClose = !tab.pinned && session.tabs.length > 1;
@@ -1123,7 +1129,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       </View> : null}
       {/* Every picture is a new Image; fadeDuration 0 stops Android fading each one in from the stage background. */}
       {/* The frame node stays mounted while the browser runs, so keyboard focus survives every picture change; without a picture it shrinks to 1 px. */}
-      {hasBrowser ? <Pressable ref={setFrameNode} testID="live-browser-frame" accessibilityRole="imagebutton" accessibilityLabel={agentControlled ? t("browserUi.pageViewControlledByTheAgent") : t("browserUi.pageViewClickToTypeOrSwipe")} disabled={!shown}
+      {hasBrowser ? <Pressable ref={setFrameNode} testID="live-browser-frame" aria-busy={!frameLive} accessibilityRole="imagebutton" accessibilityLabel={agentControlled ? t("browserUi.pageViewControlledByTheAgent") : t("browserUi.pageViewClickToTypeOrSwipe")} disabled={!shown}
         onPressIn={(event) => { suppressFrameClick.current = false; pressTarget.current = displayedRef.current ? { ...displayedRef.current } : null; const { locationX, locationY } = event.nativeEvent; pressLocation.current = Number.isFinite(locationX) && Number.isFinite(locationY) ? { x: locationX, y: locationY } : null; }} onPress={pressFrame}
         style={shown ? { position: 'absolute', inset: 0, ...(agentControlled ? { cursor: 'auto' } : manualMode && !canClick ? webCursor('progress') : null) } : { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0 }}>
         {shown ? <View pointerEvents="none" style={{ position: 'absolute', left: geometry.offsetX, top: geometry.offsetY, width: geometry.imageWidth, height: geometry.imageHeight }}>
