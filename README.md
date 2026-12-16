@@ -74,6 +74,8 @@ Open **⋯ → Diagnostics** in the browser view to confirm Chromium, agent tool
 
 Workspace tabs and Explorer panels always control their own workspace. After you unarchive a workspace, the panel waits for it to reappear. If its browser has stopped, select **Start browser**. To switch workspaces, choose **All browsers** and select a browser on the standalone Live Browser screen.
 
+For archive checks, the read-only RPC `browser.active_workspaces` takes `{}` and returns `{ workspaceIds: string[] }` for browsers running, starting or recovering on this daemon. It reads only in-memory status and skips stopping, archived and hibernating sessions. It never opens pages or restores saved browsers.
+
 ### Repeatable browser checks
 
 Use `browser_batch` for up to 30 known steps on the active tab. This example opens a preview, waits for the result and returns both the text and the screenshot in one response.

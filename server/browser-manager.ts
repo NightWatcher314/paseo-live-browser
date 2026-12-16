@@ -231,6 +231,15 @@ export class BrowserManager{
   safeId(workspaceId);if(this.retired.has(workspaceId)&&!allowRetired)throw new Error(t('serverError.workspaceArchived'));let session=this.sessions.get(workspaceId);
   if(!session){session={workspaceId,status:'idle',mode:'manual',width:1120,height:720,agentId:null,error:null,pageEmitter:new EventEmitter(),pages:new Map(),pageState:new Map(),pendingPages:new Map(),trackTail:Promise.resolve(),activeId:null,tail:Promise.resolve(),persistTail:Promise.resolve(),loaded:false,desiredRunning:false,settings:{...DEFAULT_SETTINGS},savedTabs:[],leases:new Map(),controlPending:false,manualOps:0,stopping:false,generation:0,epoch:0,health:null,uptimeStart:null,lastActiveAt:0,token:null,sandbox:null,viewRevision:randomUUID(),devicePreset:'custom',deviceWidth:1120,deviceHeight:720,pageCdp:new Map(),viewers:new Map(),dialog:null,pendingDialogs:new Map(),dialogWaiters:new Set(),watchedDialogs:new Map(),inputEpoch:0,inputStream:null,inputSeqs:new Map(),inputSeqFloor:0,browserVersion:'',label:null,activity:new BrowserActivityLog(),recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],forkedFrom:null,artifactBytes:0,artifactCount:0,cleanedArtifacts:0};this.sessions.set(workspaceId,session);}return session;
  }
+ /** In-memory snapshot for archive checks. Never load saved sessions, inspect pages or wake idle browsers. */
+ activeWorkspaceIds():string[]{
+  const ids:string[]=[];
+  for(const [id,session] of this.sessions){
+   if(session.stopping||this.retired.has(id))continue;
+   if(session.status==='running'||session.status==='starting'||session.status==='recovering'||session.starting||session.recoveryTimer)ids.push(id);
+  }
+  return ids;
+ }
  private touch(session:LiveSession):void{session.lastActiveAt=this.now();}
  private isHibernated(session:LiveSession):boolean{return session.status==='idle'&&session.desiredRunning&&!session.starting&&!session.recoveryTimer;}
  private isSessionProtected(session:LiveSession):boolean{return this.tasks.busy(session.workspaceId)||this.agentBusy(session)||this.viewerCount(session)>0||session.manualOps>0||Boolean(session.starting)||session.stopping;}
