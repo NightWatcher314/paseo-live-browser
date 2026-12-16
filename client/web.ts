@@ -340,3 +340,16 @@ export function frameHasFocus(node: unknown): boolean {
   const element = node as DomElement, active = element.ownerDocument?.activeElement;
   return !!active && (active === element || !!element.contains?.(active));
 }
+
+/** A mounted tab can retain its layout while the host moves it outside the visible area. */
+export function observePanel(node: unknown, onVisible: (visible: boolean) => void) {
+  const Observer = (globalThis as unknown as {
+    IntersectionObserver?: new (callback: (entries: { isIntersecting: boolean }[]) => void) => {
+      observe(node: unknown): void; disconnect(): void;
+    };
+  }).IntersectionObserver;
+  if (Platform.OS !== 'web' || !Observer || !node) return;
+  const observer = new Observer(entries => { if (entries.length) onVisible(entries[entries.length - 1].isIntersecting); });
+  observer.observe(node);
+  return () => observer.disconnect();
+}

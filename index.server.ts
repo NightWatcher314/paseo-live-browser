@@ -4,7 +4,7 @@ import { registerClientChunks } from "./server/ui-chunk";
 import type { PluginServerContext, PluginHandlerContext, PluginLifecycleEvents, PluginHookContext } from '@getpaseo/plugin/server';
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
 import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, downloadsManageRpc, profileManageRpc, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
-import { frameStreamSubscription } from './shared/screencast';
+import { frameFeedbackRpc, frameStreamSubscription, type FrameStreamInput } from './shared/screencast';
 import { activeWorkspacesRpc } from './shared/active-workspaces';
 import { browserActivitySubscription } from './shared/workspace-tabs';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
@@ -150,13 +150,13 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   });
   signal.addEventListener('abort',unsub,{once:true});
  });
- (server.handle as unknown as (contract:typeof frameStreamSubscription,handler:(input:{workspaceId:string;quality:'smooth'|'balanced'|'sharp';maxWidth?:number;maxHeight?:number;viewerId?:string},ctx:{paseo:Paseo;push:(event:unknown)=>Promise<void>;signal:AbortSignal})=>Promise<void>)=>void)(frameStreamSubscription,async(input,{paseo,push,signal})=>{
+ // The validated stream owns its feedback slot. A late acknowledgement never creates or wakes a session.
+ handle(frameFeedbackRpc,async input=>({ok:manager.frameFeedback(input)}));
+ (server.handle as unknown as (contract:typeof frameStreamSubscription,handler:(input:FrameStreamInput,ctx:{paseo:Paseo;push:(event:unknown)=>Promise<void>;signal:AbortSignal})=>Promise<void>)=>void)(frameStreamSubscription,async(input,{paseo,push,signal})=>{
   if(typeof manager.streamFrames!=='function')return;
   await validate(paseo,input.workspaceId);
   if(signal.aborted)return;
-  manager.streamFrames(input.workspaceId,{quality:input.quality??'sharp',maxWidth:input.maxWidth,maxHeight:input.maxHeight,viewerId:input.viewerId},async(event)=>{
-   if(!signal.aborted)await push(event).catch(()=>{});
-  },signal);
+  manager.streamFrames(input.workspaceId,input,push,signal);
   // Paseo closes an async subscription handler as soon as its returned Promise settles; keep it alive until abort.
   await new Promise<void>(resolve=>{
    if(signal.aborted){resolve();return;}

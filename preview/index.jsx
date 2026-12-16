@@ -13,7 +13,7 @@ import en from '../shared/locales/en.json';
 import kitEn from '../shared/locales/kit/en.json';
 import zh from '../shared/locales/zh-CN.json';
 import kitZh from '../shared/locales/kit/zh-CN.json';
-import { lang } from "./fixtures.js";
+import { lang, fixtureFrame } from "./fixtures.js";
 
 // English by default; `?lang=zh-CN` renders the Chinese catalog and fixture data.
 bindTranslator(lang === "zh-CN" ? createTranslator("zh-CN", [zh, kitZh]) : createTranslator("en", [en, kitEn]));
@@ -38,6 +38,23 @@ const props = { theme, host: { id: "fixture-host", label: lang === "zh-CN" ? "æµ
 if (params.get("scenario") === "stream") props.subscribeFrameStream = (_input, onEvent) => {
   onEvent({ frame: null });
   return () => {};
+};
+
+// An on-demand stream with a synthetic round trip and deliberately unrelated server clock.
+if (params.get("scenario") === "adaptive") props.subscribeFrameStream = (input, onEvent) => {
+  const id = crypto.randomUUID();
+  globalThis.__browserCalls.push({ name: "stream.open", input: { ...input, id } });
+  let seq = 0;
+  globalThis.__paint = () => {
+    const event = fixtureFrame(input);
+    if (!event.frame) return;
+    event.frame.id = id + "-" + (++seq);
+    event.frame.capturedAt = 1;
+    if (input.quality === "auto") event.frame.stream = { id, seq, fps: 18, quality: 60, scale: 0.85, settled: false, latencyMs: 145 };
+    onEvent(event);
+  };
+  globalThis.__paint();
+  return () => { globalThis.__browserCalls.push({ name: "stream.close", input: { id } }); };
 };
 
 /** Host chrome stand-in: the surface title bar the real app draws above every plugin surface. */

@@ -3,7 +3,8 @@ import type { PluginSurfaceProps } from '@getpaseo/plugin/client';
 import { Icon, Modal } from '@getpaseo/plugin/client/react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
-import type { BrowserOrphan, BrowserFrameQuality, BrowserProfile, BrowserReading, BrowserService, BrowserSession, BrowserWorkspace } from '../shared/browser';
+import type { BrowserOrphan, BrowserProfile, BrowserReading, BrowserService, BrowserSession, BrowserWorkspace } from '../shared/browser';
+import type { StreamQuality } from '../shared/screencast';
 import { controlLooks, projectColorIdentity } from './agent-tabs-model';
 import { Badge, Banner, Button, IconButton, MetaLine, ProjectMark, Row, SearchField, Segmented, Sheet, StatusDot, TextField, aria, compactNumber, fontSize, formatDuration, hairline, hue, radius, relativeTime, space, toneColor, type Tone } from './kit';
 import { Breathe, Ping } from './motion';
@@ -15,7 +16,7 @@ import { pageHost, readable, type Look } from './overview-model';
 type Theme = PluginSurfaceProps['theme'];
 type Interaction = { pressed: boolean; hovered?: boolean };
 type PageCheck = { name: string; status: 'ok' | 'warning' | 'error'; detail: string };
-export type FrameMetrics = { latency: number; interval: number | null; kilobytes: number | null; scale: number | null; degraded: boolean };
+export type FrameMetrics = { latency: number | null; stream?: { fps?: number; kbps: number }; interval: number | null; kilobytes: number | null; scale: number | null; degraded: boolean };
 
 /** Sheet for row lists: rows keep the kit's own 12 px inset instead of the form sheet's 16 px padding. */
 function ListSheet({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) {
@@ -157,15 +158,20 @@ export function TakeoverSheet({ theme, open, onClose, request, editable = false,
   </Sheet>;
 }
 
-const qualities: readonly { value: BrowserFrameQuality; label: string; icon: string; tone: Tone }[] = [{ value: 'smooth', get label() { return t("browserTools.smooth"); }, icon: 'Zap', tone: 'cyan' }, { value: 'balanced', get label() { return t("browserTools.balanced"); }, icon: 'Scale', tone: 'cyan' }, { value: 'sharp', get label() { return t("browserTools.sharp"); }, icon: 'Sparkles', tone: 'cyan' }];
-export function qualityLabel(value: BrowserFrameQuality): string { return qualities.find((item) => item.value === value)?.label ?? value; }
+const qualities: readonly { value: StreamQuality; label: string }[] = [
+  { value: 'auto', get label() { return t("browserTools.automatic"); } },
+  { value: 'smooth', get label() { return t("browserTools.smooth"); } },
+  { value: 'balanced', get label() { return t("browserTools.balanced"); } },
+  { value: 'sharp', get label() { return t("browserTools.sharp"); } },
+];
+export function qualityLabel(value: StreamQuality): string { return qualities.find((item) => item.value === value)?.label ?? value; }
 export function ViewSheet({ theme, open, onClose, quality, onQuality, manual, agentMode, onMatch, onFitWidth, autoFit, onToggleAutoFit, onPreset, paused, onTogglePause, onRefresh, metrics, viewport, scale, devicePreset, viewerCount }: {
-  theme: Theme; open: boolean; onClose: () => void; quality: BrowserFrameQuality; onQuality: (value: BrowserFrameQuality) => void; manual: boolean; agentMode: boolean;
+  theme: Theme; open: boolean; onClose: () => void; quality: StreamQuality; onQuality: (value: StreamQuality) => void; manual: boolean; agentMode: boolean;
   onMatch: () => void; onFitWidth: () => void; autoFit?: boolean; onToggleAutoFit?: () => void; onPreset: (preset: 'desktop' | 'iphone' | 'pixel' | 'ipad') => void; paused: boolean; onTogglePause: () => void; onRefresh: () => void;
   devicePreset?: string; viewerCount?: number; metrics: FrameMetrics | null; viewport: { width: number; height: number } | null; scale: number;
 }) {
   return <Sheet title={t("browserTools.view")} open={open} onClose={onClose}>
-    <Group theme={theme} label={t("browserTools.quality")} icon="Gauge" tone="cyan"><Segmented theme={theme} value={quality} options={qualities} onChange={onQuality} accessibilityLabel={t("browserTools.quality")} /></Group>
+    <Group theme={theme} label={t("browserTools.quality")} icon="Gauge" tone="cyan"><Segmented size="sm" theme={theme} value={quality} options={qualities} onChange={onQuality} accessibilityLabel={t("browserTools.quality")} /></Group>
     <Group theme={theme} label={t("browserTools.pageSize")} icon="Scan" tone="teal">
       <View style={wrap}>
         {onToggleAutoFit ? <Button theme={theme} label={autoFit ? t("browserTools.autoFitOn") : t("browserTools.autoFitOff")} icon="Maximize2" size="sm" tone={autoFit ? 'teal' : undefined} testID="live-browser-autofit" onPress={onToggleAutoFit} /> : null}
@@ -186,7 +192,12 @@ export function ViewSheet({ theme, open, onClose, quality, onQuality, manual, ag
     </Group>
     <Group theme={theme} label={t("browserTools.transfer")} icon="ArrowDownUp" tone="blue">
       <View testID="live-browser-frame-metrics" style={{ gap: space.xs }}>
-        <MetaLine theme={theme} numberOfLines={2} parts={[viewport ? t("browserTools.page", { value1: viewport.width, value2: viewport.height }) : null, scale > 0 ? t("browserTools.display", { value1: Math.round(scale * 100) }) : null, metrics ? t("browserTools.requestMs", { value1: metrics.latency }) : t("browserTools.measuring"), metrics?.interval ? t("browserTools.intervalSeconds", { value1: (metrics.interval / 1000).toFixed(1) }) : null, metrics ? (metrics.kilobytes !== null ? t("browserTools.aboutKb", { value1: compactNumber(metrics.kilobytes) }) : t("browserTools.viewUnchanged")) : null]} />
+        <MetaLine theme={theme} numberOfLines={2} parts={[viewport ? t("browserTools.page", { value1: viewport.width, value2: viewport.height }) : null, scale > 0 ? t("browserTools.display", { value1: Math.round(scale * 100) }) : null, metrics?.latency != null && !metrics.stream ? t("browserTools.requestMs", { value1: metrics.latency }) : !metrics ? t("browserTools.measuring") : null, metrics?.interval && !metrics.stream ? t("browserTools.intervalSeconds", { value1: (metrics.interval / 1000).toFixed(1) }) : null, metrics ? (metrics.kilobytes !== null ? t("browserTools.aboutKb", { value1: compactNumber(metrics.kilobytes) }) : t("browserTools.viewUnchanged")) : null]} />
+        {metrics?.stream ? <MetaLine theme={theme} numberOfLines={2} parts={[
+          metrics.stream.fps ? t("browserTools.motionCap", { fps: metrics.stream.fps }) : null,
+          metrics.latency != null ? t("browserTools.feedbackLatency", { ms: metrics.latency }) : null,
+          t("browserTools.transferRate", { rate: compactNumber(metrics.stream.kbps) }),
+        ]} /> : null}
         {metrics?.degraded ? <Badge theme={theme} tone="warning" icon="Gauge" label={t("browserTools.slowNetworkQualityTemporarilyReduced")} /> : null}
       </View>
       <View style={wrap}>

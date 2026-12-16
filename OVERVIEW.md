@@ -7,6 +7,7 @@ Workspaces using the same profile share a browser but keep separate tabs and dow
 ## What it adds
 
 - A live view streamed over Paseo's own connection (CDP screencast in WebP, JPEG fallback), with tabs, address bar, typing tray, device presets, reader, diagnostics and activity list.
+- Each viewer adapts independently to network and decoding delays. A still page gets a clear frame and hidden panels stop streaming.
 - Placement in a workspace tab, the right sidebar (Explorer), the Command Center, `/live-browser [url]`, and an overview of every workspace browser.
 - Automatic attachment: interactive workspace agents get `live_browser`, but the browser starts only on the first browser tool call, and only then does the workspace tab open. Leftover tabs whose browser has stopped are closed when Paseo loads.
 - Scrolling takes control for 3 idle seconds and an ordinary click for 5. Choose **Stay manual** to stay in control. Editing and detected login forms keep control with you.

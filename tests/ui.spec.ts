@@ -214,6 +214,58 @@ test("temporary control: opening the keyboard or composing holds the page before
   expect(errors).toEqual([]);
 });
 
+test("adaptive stream acknowledges decoded frames, shows feedback and retains manual modes", async ({ page }) => {
+  const errors = await open(page, "?scenario=adaptive");
+  const feedback = async () => (await calls(page)).filter(c => c.name === "browser.frame_feedback");
+  const current = async () => (await calls(page)).filter(c => c.name === "stream.open").at(-1)?.input;
+  await expect.poll(async () => (await current())?.quality).toBe("auto");
+  await expect.poll(async () => (await feedback()).length).toBeGreaterThan(0);
+  await openMenuItem(page, "画面");
+  await expect(page.getByRole("tab", { name: "自动" })).toHaveAttribute("aria-selected", "true");
+  const metrics = page.getByTestId("live-browser-frame-metrics");
+  await expect(metrics).toContainText("18 FPS");
+  await expect(metrics).toContainText("145 ms");
+  await expect(metrics).toContainText("KB/s");
+  const count = (await feedback()).length;
+  await page.evaluate(() => { for (let i = 0; i < 6; i++) (globalThis as any).__paint(); });
+  await expect.poll(async () => (await feedback()).length).toBe(count + 1);
+  expect((await feedback()).at(-1)?.input).toMatchObject({ seq: 7, streamId: (await current() as any).id });
+  for (const [tab, quality] of [["流畅", "smooth"], ["均衡", "balanced"], ["清晰", "sharp"], ["自动", "auto"]]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await expect.poll(async () => (await current())?.quality).toBe(quality);
+    await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  await expect.poll(async () => (await feedback()).length).toBe(count + 2);
+  expect(errors).toEqual([]);
+});
+
+test("hidden panel releases the stream, ignores late frames and gets a fresh picture on return", async ({ page }) => {
+  const errors = await open(page, "?scenario=adaptive");
+  const net = async () => (await calls(page)).filter(c => ["browser.state", "browser.frame", "stream.open", "browser.frame_feedback"].includes(c.name));
+  const streams = async () => (await calls(page)).filter(c => c.name.startsWith("stream.")).at(-1)?.name;
+  await expect.poll(streams).toBe("stream.open");
+  const panel = page.getByTestId("preview-surface");
+  await panel.evaluate(el => { el.style.transform = "translateX(200vw)"; });
+  await expect.poll(streams).toBe("stream.close");
+  const hidden = await net();
+  await page.evaluate(() => (globalThis as any).__paint());
+  await page.waitForTimeout(3200);
+  expect(await net()).toEqual(hidden);
+  await panel.evaluate(el => { el.style.transform = ""; });
+  await expect.poll(streams).toBe("stream.open");
+  await expect.poll(async () => (await net()).at(-1)?.name).toBe("browser.frame_feedback");
+  const visibility = (value: string) => page.evaluate(state => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+  await visibility("hidden");
+  await expect.poll(streams).toBe("stream.close");
+  await visibility("visible");
+  await expect.poll(streams).toBe("stream.open");
+  await expect(page.getByTestId("live-browser-frame")).toHaveAttribute("aria-busy", "false");
+  expect(errors).toEqual([]);
+});
+
 test("an idle stream skips redundant screenshots and still refreshes after a document change", async ({ page }) => {
   await open(page, "?scenario=stream");
   await expect(page.getByTestId("live-browser-image")).toBeVisible();

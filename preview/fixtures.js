@@ -193,6 +193,17 @@ function liveInput(request) {
   return reply("applied", request.events.length, scope(session));
 }
 
+export function fixtureFrame(input) {
+  if (scenario === "frame-error") throw new Error("Request failed: timed out requestType=plugin code=timeout");
+  const session = sessions.get(input.workspaceId), full = state(input.workspaceId), revision = hash(stable(full));
+  const known = input.sessionRevision === revision;
+  if (!session || session.status !== "running") return known ? { sessionRevision: revision, frame: null } : { session: full, sessionRevision: revision, frame: null };
+  const page = active(session)?.page ?? "home", id = `${input.workspaceId}:${active(session)?.id}:${frameVersion.get(input.workspaceId) ?? 0}`;
+  const scale = input.maxWidth ? Math.max(0.25, Math.min(1, Math.ceil(Math.min(input.maxWidth / session.width, (input.maxHeight ?? Infinity) / session.height) * 8) / 8)) : 1;
+  const frame = input.after === id ? null : { id, tabId: active(session)?.id ?? "", viewRevision: String(frameVersion.get(input.workspaceId) ?? 0), inputScope: scope(session), documentScope: documentScope(session), dataUrl: (session.width < 600 && images[`${page}Mobile`]) || images[page], width: session.width, height: session.height, capturedAt: Date.now(), ...(scale < 1 ? { scale } : {}) };
+  return known ? { sessionRevision: revision, frame } : { session: full, sessionRevision: revision, frame };
+}
+
 export async function rpc(name, input) {
   globalThis.__browserCalls.push({ name, input });
   await pause(latency);
@@ -205,6 +216,7 @@ export async function rpc(name, input) {
     case "browser.services": return { items: services[input.workspaceId] ?? [] };
     case "browser.ports": return portsReply(input);
     case "browser.input": return liveInput(input);
+    case "browser.frame_feedback": return { ok: true };
     case "browser.options": return { workspaces: scenario === "none" ? [] : restoring ? workspaces.filter(item => item.id !== "ws-mobile") : workspaces, profiles: [{ id: "claude-browser", name: L("Claude · Browser", "Claude · 浏览器"), provider: "claude", model: "opus" }, { id: "codex-browser", name: L("Codex · Browser", "Codex · 浏览器"), provider: "codex", model: null }] };
     case "browser.overview": {
       const items = overviewItems(), revision = hash(stable(items.map(({ observedAt: _observedAt, ...item }) => item)));
@@ -212,16 +224,7 @@ export async function rpc(name, input) {
     }
     case "browser.state": return state(input.workspaceId);
     case "browser.start": { if (!sessions.has(input.workspaceId)) add(input.workspaceId, { mode: "manual", tabs: [tab("t-start", "home", true)], runtime: runtime(0), activity: [] }); sessions.get(input.workspaceId).status = "running"; return state(input.workspaceId); }
-    case "browser.frame": {
-      if (scenario === "frame-error") throw new Error("Request failed: timed out requestType=plugin code=timeout");
-      const session = sessions.get(input.workspaceId), full = state(input.workspaceId), revision = hash(stable(full));
-      const known = input.sessionRevision === revision;
-      if (!session || session.status !== "running") return known ? { sessionRevision: revision, frame: null } : { session: full, sessionRevision: revision, frame: null };
-      const page = active(session)?.page ?? "home", id = `${input.workspaceId}:${active(session)?.id}:${frameVersion.get(input.workspaceId) ?? 0}`;
-      const scale = input.maxWidth ? Math.max(0.25, Math.min(1, Math.ceil(Math.min(input.maxWidth / session.width, (input.maxHeight ?? Infinity) / session.height) * 8) / 8)) : 1;
-      const frame = input.after === id ? null : { id, tabId: active(session)?.id ?? "", viewRevision: String(frameVersion.get(input.workspaceId) ?? 0), inputScope: scope(session), documentScope: documentScope(session), dataUrl: (session.width < 600 && images[`${page}Mobile`]) || images[page], width: session.width, height: session.height, capturedAt: Date.now(), ...(scale < 1 ? { scale } : {}) };
-      return known ? { sessionRevision: revision, frame } : { session: full, sessionRevision: revision, frame };
-    }
+    case "browser.frame": return fixtureFrame(input);
     case "browser.action": return act(input.workspaceId, input.action, input.target);
     case "browser.agent": {
       const session = requireRunning(input.workspaceId);

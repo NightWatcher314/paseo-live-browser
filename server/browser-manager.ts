@@ -22,6 +22,9 @@ import { applyDeviceEmulation } from './device-emulation';
 import { DEVICE_PRESETS } from '../shared/devices';
 import { STALE_CONFIRMATION, assertManualTarget, needsManualTarget } from './manual-target';
 import { captureBrowserFrame, frameScale, type FrameLimits } from './frame';
+import type { FrameFeedback, FrameStreamInput } from '../shared/screencast';
+import { StreamPacing } from './stream-pacing';
+import { FrameOutbox } from './frame-outbox';
 import { contentRevision, sessionRevision } from './revision';
 import { fitPageWidth } from './page-fit';
 import { browserEngineFromEnv, browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, fullChromiumExecutables, headlessShellExecutable, isHeadlessShellPath, missingChromium, missingRuntime, systemChromeCandidates, type SandboxMode } from './runtime';
@@ -147,6 +150,10 @@ export class BrowserManager{
  /** In automatic mode, set once Chromium failed to start with its sandbox and started without it on this host. */
  private sandboxUnavailable:string|null=null;
  private agentActivityListeners=new Set<(event:{workspaceId:string;generation:number})=>void>();
+ private readonly streams=new Map<string,{accept:(feedback:FrameFeedback)=>boolean;stop:()=>void}>();
+ frameFeedback(input:FrameFeedback):boolean{
+  return this.streams.get(input.streamId)?.accept(input)??false;
+ }
  private screencastWakers=new Map<string,Set<()=>void>>();
  private wakeScreencast(workspaceId:string):void{
   for(const wake of [...(this.screencastWakers.get(workspaceId)??[])]){try{wake();}catch{}}
@@ -1800,22 +1807,25 @@ export class BrowserManager{
  /** Stream real-time CDP Page.startScreencast frames to a connected viewer, following tab switches, resizes and restarts. */
  streamFrames(
   workspaceId:string,
-  options:{quality:BrowserFrameQuality;maxWidth?:number;maxHeight?:number;viewerId?:string},
+  options:Omit<FrameStreamInput,'workspaceId'>,
   push:(event:BrowserFrameResult)=>Promise<void>,
   signal:AbortSignal,
  ):void{
+  if(this.disposed||signal.aborted)return;
   const session=this.session(workspaceId);
-  // Lightweight WebP during motion (~60 KB @ 2x Retina); auto-upgraded to crisp WebP Q92 after 280ms of stillness.
-  const motionQuality=options.quality==='smooth'?50:options.quality==='balanced'?65:75;
+  const streamId=randomUUID();
+  const pacing=options.quality==='auto'&&options.viewerId?new StreamPacing():undefined;
+  const manual={fps:25,quality:options.quality==='smooth'?50:options.quality==='sharp'?75:65,scale:1};
   const settleQuality=options.quality==='smooth'?null:options.quality==='balanced'?85:92;
-  const maxWidth=options.maxWidth?Math.max(64,Math.min(3840,Math.round(options.maxWidth))):3840;
-  const maxHeight=options.maxHeight?Math.max(64,Math.min(2400,Math.round(options.maxHeight))):2400;
-  const minIntervalMs=40;
+  const limitWidth=Math.min(3840,options.maxWidth??3840),limitHeight=Math.min(2400,options.maxHeight??2400);
+  const outbox=new FrameOutbox(()=>pacing?.profile.fps??manual.fps,now=>pacing?.canSend(now)??true);
+  let sequence=0;
+  let encoder=manual;
+  let attachedAt=0;
   let activeCdp:BrowserCDPSession|null=null;
   let activeFormat:'webp'|'jpeg'='webp';
   let attachedKey='';
   let knownRevision:string|undefined;
-  let lastPushAt=0;
   let receivedForAttach=false;
   let settleTimer:ReturnType<typeof setTimeout>|undefined;
   let settleSeq=0;
@@ -1825,47 +1835,44 @@ export class BrowserManager{
   const clearSettle=()=>{if(settleTimer){clearTimeout(settleTimer);settleTimer=undefined;}settleSeq++;};
   const detach=async()=>{
    clearSettle();
+   outbox.clear();
    const cdp=activeCdp;activeCdp=null;attachedKey='';receivedForAttach=false;
    if(!cdp)return;
    await cdp.send('Page.stopScreencast').catch(()=>{});
    await cdp.detach().catch(()=>{});
   };
 
-  const emitFrame=async(tabId:string,base64:string,cssWidth:number,cssHeight:number,mime:'image/webp'|'image/jpeg')=>{
-   if(closed||signal.aborted||this.disposed)return;
-   if(options.viewerId)session.viewers.set(options.viewerId,this.now());
-   if(session.status!=='running'||session.activeId!==tabId||session.dialog)return;
-   this.touch(session);
-   const viewRevision=session.viewRevision;
-   const inputScope=this.inputScope(session);
-   const documentScope=this.documentScope(session);
-   const id=createHash('sha256').update(tabId).update(viewRevision).update(mime).update(base64).digest('hex').slice(0,24);
-   const frame={
-    id,tabId,viewRevision,
-    ...(inputScope?{inputScope}:{}),
-    ...(documentScope?{documentScope}:{}),
-    dataUrl:`data:${mime};base64,${base64}`,
-    width:cssWidth>0?cssWidth:session.width,
-    height:cssHeight>0?cssHeight:session.height,
-    capturedAt:Date.now(),
-   };
-   // Push the frame directly without calling this.state() on every frame (zero extra CDP round-trips).
-   await push({frame,...(knownRevision?{sessionRevision:knownRevision}:{})});
+  const current=(cdp:BrowserCDPSession,tabId:string)=>!closed&&!signal.aborted&&!this.disposed&&activeCdp===cdp&&
+   session.status==='running'&&session.activeId===tabId&&!session.dialog;
+  const offer=(cdp:BrowserCDPSession,tabId:string,data:string,settled=false)=>{
+   if(!current(cdp,tabId))return;
+   // Bind coordinates and input to the picture at capture, never to a later document at send time.
+   const viewRevision=session.viewRevision,inputScope=this.inputScope(session),documentScope=this.documentScope(session);
+   const {width,height}=session;
+   outbox.offer(async()=>{
+    if(!current(cdp,tabId)||viewRevision!==session.viewRevision||inputScope!==this.inputScope(session))return;
+    const seq=++sequence;
+    const stream=pacing?{
+     id:streamId,seq,fps:pacing.profile.fps,quality:settled?settleQuality??encoder.quality:encoder.quality,
+     scale:settled?1:encoder.scale,settled,latencyMs:pacing.latencyMs,
+    }:undefined;
+    const frame={
+     id:streamId+'-'+seq,tabId,viewRevision,width,height,capturedAt:Date.now(),
+     ...(inputScope?{inputScope}:{}),...(documentScope?{documentScope}:{}),
+     dataUrl:'data:image/'+activeFormat+';base64,'+data,...(stream?{stream}:{}),
+    };
+    pacing?.sent(seq,performance.now(),frame.dataUrl.length,settled);
+    await push({frame,...(knownRevision?{sessionRevision:knownRevision}:{})});
+   });
   };
 
-  const scheduleSettle=(cdp:BrowserCDPSession,tabId:string,w:number,h:number)=>{
-   if(!settleQuality)return;
-   clearSettle();
-   const seq=++settleSeq;
-   settleTimer=setTimeout(()=>{
-    settleTimer=undefined;
-    if(closed||signal.aborted||activeCdp!==cdp||seq!==settleSeq||session.status!=='running'||session.activeId!==tabId||session.dialog)return;
-    void cdp.send<{data?:string}>('Page.captureScreenshot',{format:activeFormat,quality:settleQuality,fromSurface:true,captureBeyondViewport:false}).then(async(res)=>{
-     if(!res?.data||closed||signal.aborted||activeCdp!==cdp||seq!==settleSeq)return;
-     await emitFrame(tabId,res.data,w,h,activeFormat==='webp'?'image/webp':'image/jpeg');
-    },()=>{});
-   },280);
-   settleTimer.unref?.();
+  // A still page gets one clear, full-detail picture. A newer paint supersedes a capture already in progress.
+  const still=async(cdp:BrowserCDPSession,tabId:string,revision:string,seq:number)=>{
+   if(!current(cdp,tabId)||seq!==settleSeq||revision!==session.viewRevision)return;
+   const res=await cdp.send<{data?:string}>('Page.captureScreenshot',{
+    format:activeFormat,quality:settleQuality??encoder.quality,fromSurface:true,captureBeyondViewport:false,
+   }).catch(()=>null);
+   if(res?.data&&seq===settleSeq&&revision===session.viewRevision)offer(cdp,tabId,res.data,true);
   };
 
   const syncAttachment=async()=>{
@@ -1880,54 +1887,55 @@ export class BrowserManager{
     const page=this.activePage(session),tabId=session.activeId;
     if(!page||!tabId||page.isClosed()){await detach();return;}
     const key=`${session.generation}:${tabId}:${session.width}x${session.height}`;
-    if(key===attachedKey&&activeCdp)return;
+    const profile=pacing?.profile??manual;
+    if(key===attachedKey&&activeCdp){
+     // Reconfigure only during motion. Never restart a static stream just to change an encoder setting.
+     if(!settleTimer||encoder.quality===profile.quality||performance.now()-attachedAt<650)return;
+    }
     await detach();
     if(closed||signal.aborted||this.disposed)return;
     const cdp=await session.context.newCDPSession(page);
     if(closed||signal.aborted||this.disposed||session.activeId!==tabId){await cdp.detach().catch(()=>{});return;}
     activeCdp=cdp;attachedKey=key;receivedForAttach=false;activeFormat='webp';
-    let ackChain=Promise.resolve();
+    encoder=profile;attachedAt=performance.now();
+    let previousData:string|undefined,previousRevision:string|undefined;
     cdp.on?.('Page.screencastFrame',(raw:unknown)=>{
-     const ev=raw as {data?:string;sessionId?:number;metadata?:{deviceWidth?:number;deviceHeight?:number}};
-     if(!ev?.data||typeof ev.sessionId!=='number')return;
-     const sid=ev.sessionId,data=ev.data;
-     const w=ev.metadata?.deviceWidth??session.width,h=ev.metadata?.deviceHeight??session.height;
+     const {data,sessionId}=raw as {data?:string;sessionId?:number};
+     if(typeof sessionId!=='number'||activeCdp!==cdp)return;
+     // Release Chromium independently of the viewer. The outbox coalesces unsent paints.
+     void cdp.send('Page.screencastFrameAck',{sessionId}).catch(()=>{});
+     if(!data||!current(cdp,tabId))return;
      receivedForAttach=true;
+     if(data===previousData&&previousRevision===session.viewRevision)return;
+     previousData=data;previousRevision=session.viewRevision;
      clearSettle();
-     ackChain=ackChain.then(async()=>{
-      if(closed||signal.aborted||activeCdp!==cdp)return;
-      try{
-       const gap=minIntervalMs-(Date.now()-lastPushAt);
-       if(gap>0)await sleep(gap);
-       if(closed||signal.aborted||activeCdp!==cdp)return;
-       lastPushAt=Date.now();
-       await emitFrame(tabId,data,w,h,activeFormat==='webp'?'image/webp':'image/jpeg');
-       scheduleSettle(cdp,tabId,w,h);
-      }catch{}
-      if(!closed&&!signal.aborted&&activeCdp===cdp){
-       await cdp.send('Page.screencastFrameAck',{sessionId:sid}).catch(()=>{});
-      }
-     });
+     offer(cdp,tabId,data);
+     if(settleQuality){
+      const revision=session.viewRevision,seq=settleSeq;
+      settleTimer=setTimeout(()=>{
+       settleTimer=undefined;
+       void still(cdp,tabId,revision,seq);
+      },280);
+      settleTimer.unref?.();
+     }
     });
+    // Only the encoded image changes size. The page viewport and pointer mapping stay in CSS pixels.
+    const bound=(max:number,css:number)=>encoder.scale===1?max:Math.max(64,Math.round(Math.min(max,css)*encoder.scale));
+    const params={quality:encoder.quality,maxWidth:bound(limitWidth,session.width),maxHeight:bound(limitHeight,session.height),everyNthFrame:1};
     try{
-     await cdp.send('Page.startScreencast',{format:'webp',quality:motionQuality,maxWidth,maxHeight,everyNthFrame:1});
+     await cdp.send('Page.startScreencast',{format:'webp',...params});
     }catch{
      activeFormat='jpeg';
-     await cdp.send('Page.startScreencast',{format:'jpeg',quality:motionQuality,maxWidth,maxHeight,everyNthFrame:1});
+     await cdp.send('Page.startScreencast',{format:'jpeg',...params});
     }
-    // Send session metadata once on attach; only take a fallback crisp WebP snapshot if screencast has not painted within 180ms.
-    try{
-     const metaOnly=await this.frameResult(workspaceId,null,knownRevision);
-     knownRevision=metaOnly.sessionRevision;
-     if(metaOnly.session&&!closed&&!signal.aborted)await push(metaOnly);
+    const metaOnly=await this.frameResult(workspaceId,null,knownRevision);
+    if(!current(cdp,tabId))return;
+    knownRevision=metaOnly.sessionRevision;
+    if(metaOnly.session)await push(metaOnly);
+    if(!receivedForAttach){
      await sleep(180);
-     if(!receivedForAttach&&!closed&&!signal.aborted&&activeCdp===cdp){
-      const res=await cdp.send<{data?:string}>('Page.captureScreenshot',{format:activeFormat,quality:settleQuality??motionQuality,fromSurface:true,captureBeyondViewport:false}).catch(()=>null);
-      if(res?.data&&!closed&&!signal.aborted&&activeCdp===cdp){
-       await emitFrame(tabId,res.data,session.width,session.height,activeFormat==='webp'?'image/webp':'image/jpeg');
-      }
-     }
-    }catch{}
+     if(!receivedForAttach)await still(cdp,tabId,session.viewRevision,settleSeq);
+    }
    }catch{
     await detach();
    }finally{syncing=false;}
@@ -1952,7 +1960,21 @@ export class BrowserManager{
   void syncAttachment();
   const timer=setInterval(()=>{void syncAttachment();},400);
   timer.unref?.();
-  const stop=()=>{if(closed)return;closed=true;clearInterval(timer);wakers?.delete(wake);if(wakers&&!wakers.size)this.screencastWakers.delete(workspaceId);void detach();};
+  const stop=()=>{
+   if(closed)return;
+   closed=true;
+   clearInterval(timer);
+   this.streams.delete(streamId);
+   wakers?.delete(wake);
+   if(wakers&&!wakers.size)this.screencastWakers.delete(workspaceId);
+   void detach();
+  };
+  this.streams.set(streamId,{stop,accept:input=>{
+   if(!pacing||input.workspaceId!==workspaceId||input.viewerId!==options.viewerId)return false;
+   const ok=pacing.ack(input.seq,performance.now(),input.decodeMs,input.heldMs);
+   if(ok)outbox.wake();
+   return ok;
+  }});
   signal.addEventListener('abort',stop,{once:true});
  }
  private async serialized<T>(session:LiveSession,operation:()=>Promise<T>):Promise<T>{const result=session.tail.then(operation,operation);session.tail=result.then(()=>{},()=>{});return result;}
@@ -2430,7 +2452,7 @@ export class BrowserManager{
   if(!(await this.listOrphans(validWorkspaceIds)).some(item=>item.workspaceId===workspaceId))return;
   await this.retireWorkspace(workspaceId);
  }
- async close():Promise<void>{this.disposed=true;this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);
+ async close():Promise<void>{this.disposed=true;for(const stream of this.streams.values())stream.stop();this.stopText();if(this.maintenanceTimer)clearInterval(this.maintenanceTimer);
   await this.tasks.close();
   for(const hold of this.ssoHolds.values())clearTimeout(hold.timer);this.ssoHolds.clear();
   // A session that never ran in this process has nothing to stop: writing its state would recreate a removed directory.

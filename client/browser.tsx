@@ -7,18 +7,19 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Image, KeyboardAvoidingView, PanResponder, PixelRatio, Platform, Pressable, ScrollView, Text, View, type GestureResponderEvent } from 'react-native';
 import {
   actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, portsRpc, servicesRpc, stopOrphanRpc, readPageRpc, startRpc, stateRpc,
-  type BrowserAction, type BrowserAgentPort, type BrowserInputEvent, type BrowserService, type BrowserTarget, type BrowserFrameQuality as FrameQuality, type BrowserFrameResult, type BrowserOverviewItem, type BrowserProfile, type BrowserReading, type BrowserSession, type BrowserWorkspace,
+  type BrowserAction, type BrowserAgentPort, type BrowserInputEvent, type BrowserService, type BrowserTarget, type BrowserFrameResult, type BrowserOverviewItem, type BrowserProfile, type BrowserReading, type BrowserSession, type BrowserWorkspace,
 } from '../shared/browser';
 import { profileManageRpc } from '../shared/fork-settings';
-import type { FrameStreamEvent, FrameStreamInput } from '../shared/screencast';
+import { frameFeedbackRpc, type FrameStreamEvent, type FrameStreamInput, type StreamQuality } from '../shared/screencast';
+import { watchStream } from './stream-feedback';
 import { bindInput, contextHolds, editDraft, emptyDraft, followBatch, frameInScope, frameMatchesSession, sameTarget, type InputRequest } from './input-target';
 import { dropAll, droppedMessage, enqueueInput, nextInputSeq, settleBatch, splitText, takeBatch, type QueuedInput } from './input-queue';
 import { frameCache, retainFrameHost } from './frame-cache';
 import { FrameCanvas } from './frame-canvas';
-import { bindFrameKeyboard, bindFramePointer, bindFrameWheel, cancelFrameComposition, focusFrame } from './web';
+import { bindFrameKeyboard, bindFramePointer, bindFrameWheel, cancelFrameComposition, focusFrame, observePanel } from './web';
 import { AddressField, BusyPill, InputDock, ModeSwitch, StageMessage, TabCountButton, useSheetPresence } from './chrome';
 import { computeViewportLayout, mapViewportPoint } from './viewport-geometry';
-import { BrowserOverview, recallFrame, rememberFrame, useAppForeground, useBrowserOverview } from './overview';
+import { BrowserOverview, recallFrame, rememberFrame, useBrowserOverview } from './overview';
 import { agentStatus, currentAgentActivity, linkedAgent, OVERVIEW_POLL_MS, pageHost, resolveBrowserWorkspace } from './overview-model';
 import { BrowserAgentTabs } from './agent-tabs';
 import { buildAgentTabGroups, controlLooks, projectColorIdentity, tabGlyph } from './agent-tabs-model';
@@ -54,6 +55,7 @@ type ScreenProps = PluginSurfaceProps & {
   subscribeFrameStream?: FrameStreamSubscriber;
   workspaceId: string;
   workspaceTitle: string;
+  visible: boolean;
   workspace: BrowserWorkspace;
   overviewItem?: BrowserOverviewItem;
   overviewItems: BrowserOverviewItem[];
@@ -103,14 +105,17 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; i
   const getOptions = useRpc(optionsRpc);
   useEffect(() => retainFrameHost(props.host.id), [props.host.id]);
   // A host keeps recent tabs mounted with display:none; their zero-size layout pauses polling.
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
+  const [shell, setShell] = useState<unknown>(null);
+  const [inView, setInView] = useState(true);
+  useEffect(() => observePanel(shell, setInView), [shell]);
   const [shortWindow, setShortWindow] = useState(false);
   const layout = useCompactLayout(props.layout.compact);
-  const overview = useBrowserOverview(props.host.id, visible);
+  const overview = useBrowserOverview(props.host.id, visible && inView);
   const { fixedWorkspaceId } = props;
   const options = useQuery({
     queryKey: ['live-browser', props.host.id, 'options', translator().language, translator().hash],
-    queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false,
+    queryFn: () => getOptions({}), enabled: overview.active, staleTime: 15_000, retry: 1, refetchOnWindowFocus: false,
     // A restored workspace without saved browser data may only appear in options.
     refetchInterval: (query) => fixedWorkspaceId && overview.active && !query.state.data?.workspaces.some((item) => item.id === fixedWorkspaceId) ? OVERVIEW_POLL_MS : false,
   });
@@ -149,13 +154,13 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; i
     stale={overview.stale} active={overview.active} pending={overview.isFetching} checkedAt={overview.data?.checkedAt} onRefresh={refresh} onOpenOrphans={() => setOrphanOpen(true)} />;
   else if (workspace) content = <BrowserScreen key={`${props.host.id}:${workspaceId}`} {...props} workspaceId={workspaceId} workspaceTitle={workspace.title} workspace={workspace}
     overviewItem={overviewItem} overviewItems={items} onSelectWorkspace={select} onOpenOverview={openOverview} onPickWorkspace={pickWorkspace}
-    profiles={options.data?.profiles ?? []} compactChrome={compact || shortWindow} singleWorkspace={!!props.fixedWorkspaceId} />;
+    visible={overview.active} profiles={options.data?.profiles ?? []} compactChrome={compact || shortWindow} singleWorkspace={!!props.fixedWorkspaceId} />;
   else if (failure) content = <BrowserSkeleton theme={theme} compact={compact}><Banner theme={theme} tone="danger" message={errorMessage(failure)} action={{ label: t("browserUi.retry"), onPress: refresh }} /></BrowserSkeleton>;
   else if (fixedWorkspaceId !== undefined && !loading && options.data) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.workspaceNotListed")}
     action={{ label: t("browserUi.retry"), icon: 'RefreshCw', testID: 'live-browser-workspace-retry', onPress: refresh }} />;
   else if (fixedWorkspaceId === undefined && !loading && options.data && !workspaces.length) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.noWorkspacesYet")} message={t("browserUi.openAProjectInPaseoToStart")} />;
   else content = <BrowserSkeleton theme={theme} compact={compact} />;
-  return <View testID="live-browser-shell" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setVisible(width > 0 && height > 0); setShortWindow(height > 0 && height < 500); layout.onLayout(event); }} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: theme.colors.surface0 }}>
+  return <View ref={setShell} testID="live-browser-shell" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setVisible(width > 0 && height > 0); setShortWindow(height > 0 && height < 500); layout.onLayout(event); }} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: theme.colors.surface0 }}>
     {content}
     {!workspaceId && view !== 'overview' ? <View style={{ position: 'absolute', right: space.md, top: space.md }}><Button theme={theme} label={t("browserUi.orphanedBrowsers")} icon="MonitorOff" onPress={() => setOrphanOpen(true)} /></View> : null}
     {orphanOpen ? <StandaloneOrphans theme={theme} hostId={props.host.id} onClose={() => setOrphanOpen(false)} /> : null}
@@ -177,10 +182,11 @@ function StandaloneOrphans({ theme, hostId, onClose }: { theme: Theme; hostId: s
 export function LiveBrowserSurface(props: PluginSurfaceProps & { params?: Record<string, string>; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={JSON.stringify([props.host.id, props.params?.overview])} {...props} initialOverview={props.params?.overview} />; }
 export function LiveBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
 
-function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, subscribeFrameStream, profiles, compactChrome, singleWorkspace }: ScreenProps) {
+function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, subscribeFrameStream, profiles, compactChrome, singleWorkspace, visible }: ScreenProps) {
   const readState = useRpc(stateRpc);
   const start = useRpc(startRpc);
   const capture = useRpc(frameRpc);
+  const sendFeedback = useRpc(frameFeedbackRpc);
   const act = useRpc(actionRpc);
   const connectAgent = useRpc(agentRpc);
   const diagnose = useRpc(diagnosticsRpc);
@@ -205,7 +211,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const [frameError, setFrameError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [stageHidden, setStageHidden] = useState(false);
-  const appActive = useAppForeground() && !stageHidden;
+  const appActive = visible && !stageHidden;
   const [busy, setBusy] = useState<string | null>(null);
   const [busyKind, setBusyKind] = useState<'agent' | 'manual' | 'takeover' | 'reading' | 'diagnostics' | 'other' | null>(null);
   const [address, setAddress] = useState('');
@@ -216,7 +222,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const present = useSheetPresence(sheet);
   const [inputOpen, setInputOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const [quality, setQuality] = useState<FrameQuality>('sharp');
+  const [quality, setQuality] = useState<StreamQuality>('auto');
+  const pollQuality = quality === 'auto' ? 'sharp' : quality;
   const [autoFit, setAutoFit] = useState(!compactChrome);
   const [frameMetrics, setFrameMetrics] = useState<FrameMetrics | null>(null);
   const [pageChecks, setPageChecks] = useState<PageCheck[] | null>(null);
@@ -266,8 +273,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const inputDraft = useRef(emptyDraft());
   const panTarget = useRef<BrowserTarget | null>(null);
   const pressLocation = useRef<{ x: number; y: number } | null>(null);
-  const qualityRef = useRef(quality);
-  qualityRef.current = quality;
+  const qualityRef = useRef(pollQuality);
+  qualityRef.current = pollQuality;
   const pacingRef = useRef<FramePacing>(initialPacing);
   // Revision of the session last delivered by a frame poll; any other session update clears it.
   const sessionRevisionRef = useRef<string | null>(null);
@@ -293,7 +300,8 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   frameNodeRef.current = frameNode;
   const controllerRef = useRef<{ canControl: boolean; canType: boolean; canAutoTakeover: boolean; scale: number }>({ canControl: false, canType: false, canAutoTakeover: false, scale: 1 });
   const streamActiveRef = useRef(false);
-  const streamLastFrameAtRef = useRef(0);
+  const streamRevision = useRef(0);
+  const monitor = useRef<ReturnType<typeof watchStream> | null>(null);
   const pendingScroll = useRef<{ documentScope: string; deltaX: number; deltaY: number } | null>(null);
   const autoWakeAttemptedRef = useRef(false);
   const manualStoppedRef = useRef(false);
@@ -386,9 +394,12 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     if (!alive.current || !appActiveRef.current || frameBusyRef.current || (!force && actionBusyRef.current)) return;
     frameBusyRef.current = true;
     const requestedAt = Date.now();
+    // A late poll must not replace a newer stream frame, even while its bitmap is decoding.
+    const revision = streamRevision.current;
+    const stale = () => !alive.current || !appActiveRef.current || revision !== streamRevision.current;
     try {
       const result = await captureMutation.mutateAsync();
-      if (!alive.current) return;
+      if (stale()) return;
       // An omitted session is unchanged since the revision this viewer holds.
       if (result.session) updateSession(result.session, result.sessionRevision ?? null);
       const current = sessionRef.current;
@@ -400,7 +411,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       if (metricsVisibleRef.current) setFrameMetrics({ latency, interval: previous.previousRequestAt ? requestedAt - previous.previousRequestAt : null, kilobytes: result.frame ? Math.round(result.frame.dataUrl.length / 1024) : null, scale: result.frame?.scale ?? null, degraded: pacingRef.current.degrade > 0 });
       setFrameError(current?.error ?? null);
     } catch (failure) {
-      if (!alive.current) return;
+      if (stale()) return;
       setFrameError(errorMessage(failure));
       clearFrame();
       pacingRef.current = recordFrame(pacingRef.current, { requestedAt, latency: Date.now() - requestedAt, changed: false, failed: true });
@@ -452,11 +463,17 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   useEffect(() => {
     streamActiveRef.current = false;
     if (!subscribeFrameStream || paused || !appActive || session?.status !== 'running') return;
-    let active = true;
+    const stream = watchStream(sample => sendFeedback({ workspaceId, viewerId: viewerId.current, ...sample }));
+    monitor.current = stream;
+    const stop = () => {
+      stream.stop();
+      monitor.current = null;
+      streamActiveRef.current = false;
+    };
     const unsubscribe = subscribeFrameStream(
       { workspaceId, quality, ...(streamMaxW ? { maxWidth: streamMaxW } : {}), ...(streamMaxH ? { maxHeight: streamMaxH } : {}), viewerId: viewerId.current },
       (event) => {
-        if (!active || !alive.current) return;
+        if (monitor.current !== stream || !alive.current) return;
         streamActiveRef.current = true;
         const controlChanged = event.session && event.session.mode !== sessionRef.current?.mode;
         if (event.session) updateSession(event.session, event.sessionRevision ?? null);
@@ -464,28 +481,30 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
         if (controlChanged && !event.frame && !frameRef.current) void refreshRef.current();
         const current = sessionRef.current;
         if (event.frame && frameInScope(event.frame, current)) {
+          streamRevision.current++;
           frameIdRef.current = event.frame.id;
           frameRef.current = event.frame;
           setFrame(event.frame);
-          const now = Date.now();
-          const prev = streamLastFrameAtRef.current;
-          streamLastFrameAtRef.current = now;
-          if (metricsVisibleRef.current) {
-            setFrameMetrics({
-              latency: Math.max(0, now - event.frame.capturedAt),
-              interval: prev ? now - prev : null,
-              kilobytes: Math.round(event.frame.dataUrl.length / 1024),
-              scale: event.frame.scale ?? null,
-              degraded: false,
-            });
-          }
+          stream.received(event.frame);
         }
         setFrameError(current?.error ?? null);
       },
-      () => { streamActiveRef.current = false; },
+      () => { if (monitor.current === stream) stop(); },
     );
-    return () => { active = false; streamActiveRef.current = false; unsubscribe(); };
-  }, [subscribeFrameStream, paused, appActive, session?.status, workspaceId, quality, streamMaxW, streamMaxH, updateSession]);
+    return () => { stop(); unsubscribe(); };
+  }, [subscribeFrameStream, paused, appActive, session?.status, workspaceId, quality, streamMaxW, streamMaxH, updateSession, sendFeedback]);
+
+  // A quiet stream should show zero throughput. Update only while its details are visible.
+  useEffect(() => {
+    if (sheet !== 'view' || paused || !appActive || !monitor.current) return;
+    const measure = () => {
+      const sample = monitor.current?.metrics();
+      if (sample) setFrameMetrics(sample);
+    };
+    measure();
+    const timer = setInterval(measure, 500);
+    return () => clearInterval(timer);
+  }, [appActive, sheet, paused, quality, session?.status]);
 
   useEffect(() => {
     if (paused || !appActive || (session?.status !== 'running' && session?.status !== 'recovering')) return;
@@ -497,9 +516,9 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       const targetInterval = streamActiveRef.current ? 1000 : frameDelay(pacingRef.current, qualityRef.current, sessionRef.current?.status === 'recovering');
       if (!cancelled) timer = setTimeout(next, Math.max(60, targetInterval - (Date.now() - cycleStarted)));
     };
-    timer = setTimeout(next, frameTargetMs[quality]);
+    timer = setTimeout(next, frameTargetMs[pollQuality]);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [paused, appActive, session?.status, quality]);
+  }, [paused, appActive, session?.status, pollQuality]);
 
   // Smart desktop auto-fit: fills wide panels 1:1; in narrow split panes (<960px), keeps a 960px minimum desktop width
   // with aspect-ratio-matched height so pages never collapse into cramped layouts and still fill the pane without gray bars.
@@ -643,11 +662,12 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     finally { actionBusyRef.current = false; if (alive.current) setBusy(null); }
   }
 
-  function selectQuality(value: FrameQuality) {
-    qualityRef.current = value; setQuality(value);
+  function selectQuality(value: StreamQuality) {
+    qualityRef.current = value === 'auto' ? 'sharp' : value;
+    setQuality(value); setFrameMetrics(null);
     // An explicit choice is honoured again until the link proves slow.
     pacingRef.current = { ...pacingRef.current, unchanged: 0, degrade: 0, fast: 0 }; frameIdRef.current = null;
-    if (!paused && appActive) void refreshFrame();
+    if (!paused && appActive && !streamActiveRef.current) void refreshFrame();
   }
   const pageUrl = deviceOpenableUrl(session?.url);
   async function openOnDevice(url: string) {
@@ -1135,7 +1155,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
         {shown ? <View pointerEvents="none" style={{ position: 'absolute', left: geometry.offsetX, top: geometry.offsetY, width: geometry.imageWidth, height: geometry.imageHeight }}>
           {Platform.OS !== 'web' && loadedFrame && loadedFrame.id !== shown.id ? <Image key={loadedFrame.id} fadeDuration={0} accessibilityLabel={t("browserUi.previousPageView")} source={{ uri: loadedFrame.dataUrl }} resizeMode="contain" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }} /> : null}
           <FrameCanvas frameId={shown.id} dataUrl={shown.dataUrl} testID="live-browser-image" accessibilityLabel={t("browserUi.serverPage")}
-            onLoad={() => { if (frameRef.current?.id === shown.id && frameInScope(shown, sessionRef.current)) { displayedRef.current = { tabId: shown.tabId, viewRevision: shown.viewRevision, ...(shown.inputScope ? { inputScope: shown.inputScope } : {}), ...(shown.documentScope ? { documentScope: shown.documentScope } : {}) }; setDisplayedId(shown.id); setLoadedFrame(shown); setStaleFrame(null); } }}
+            onLoad={() => { if (frameRef.current?.id === shown.id && frameInScope(shown, sessionRef.current)) { monitor.current?.loaded(shown); displayedRef.current = { tabId: shown.tabId, viewRevision: shown.viewRevision, ...(shown.inputScope ? { inputScope: shown.inputScope } : {}), ...(shown.documentScope ? { documentScope: shown.documentScope } : {}) }; setDisplayedId(shown.id); setLoadedFrame(shown); setStaleFrame(null); } }}
             onError={() => { setFrameError(t("browserUi.viewFailedToLoad")); clearFrame(); }} />
         </View> : null}
       </Pressable> : null}

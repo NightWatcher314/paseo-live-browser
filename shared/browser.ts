@@ -46,7 +46,12 @@ export const frameQualitySchema = z.enum(['smooth','balanced','sharp']);
 export const frameRpc = defineRpc({name:'browser.frame',input:z.object({workspaceId:workspaceIdSchema,after:z.string().nullable().optional(),quality:frameQualitySchema.optional(),
   maxWidth:z.number().int().min(64).max(8192).optional(),maxHeight:z.number().int().min(64).max(8192).optional(),sessionRevision:z.string().max(64).optional(),viewerId:z.string().min(1).max(100).optional()}),output:z.object({
   session:sessionSchema.optional(), sessionRevision:z.string().optional(),
-  frame:z.object({id:z.string(),tabId:z.string(),viewRevision:z.string(),inputScope:z.string().optional(),documentScope:z.string().optional(),dataUrl:z.string(),width:z.number(),height:z.number(),capturedAt:z.number(),scale:z.number().optional()}).nullable(),
+  frame:z.object({
+    stream:z.object({
+      id:z.string(),seq:z.number().int().positive(),fps:z.number(),quality:z.number(),
+      scale:z.number(),settled:z.boolean(),latencyMs:z.number().optional(),
+    }).optional(),
+    id:z.string(),tabId:z.string(),viewRevision:z.string(),inputScope:z.string().optional(),documentScope:z.string().optional(),dataUrl:z.string(),width:z.number(),height:z.number(),capturedAt:z.number(),scale:z.number().optional()}).nullable(),
 })});
 export const actionSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('navigate'),url:z.string().min(1).max(4096)}),
