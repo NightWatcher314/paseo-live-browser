@@ -118,7 +118,9 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   manager.setAgentAvailability(session.workspaceId,availability);return {...session,agentAvailability:availability};
  };
  handle(optionsRpc,async(_input,{paseo})=>{await restore(paseo);return browserOptions(paseo,directory);});
- handle(activeWorkspacesRpc,async()=>({workspaceIds:manager.activeWorkspaceIds()}));
+ handle(activeWorkspacesRpc,async({verify})=>({
+  workspaceIds:verify?.length?await manager.archiveProtectedIds(verify):manager.activeWorkspaceIds(),
+ }));
  handle(overviewRpc,async({revision},{paseo})=>{await restore(paseo);const result=await overview.list(paseo);return revision&&revision===result.revision?{unchanged:true,revision,checkedAt:result.checkedAt}:result;});
  handle(startRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return linkedState(paseo,await manager.start(workspaceId));});
  handle(stateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return linkedState(paseo,await manager.state(workspaceId));});

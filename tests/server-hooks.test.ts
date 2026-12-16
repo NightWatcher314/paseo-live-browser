@@ -221,3 +221,28 @@ test('ports of Agents: listed after workspace validation, unchanged lists cost a
   events.get('agent.turn_started')!({agent:{id:'agent-9',workspaceId:'one'},turnId:null},{paseo});
   assert.deepEqual(invalidated,['agent-7','agent-8','agent-9'],'lifecycle events drop the Agent\'s cached title and state');
 });
+
+test('archive verification checks selected orphans without loading a session and rechecks concurrent starts',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'live-browser-archive-'));
+  const manager=new BrowserManager({runtimeRoot:root,dataRoot:join(root,'data')});
+  const checked:string[]=[];
+  manager['ownedProcessId']=async(id:string)=>{
+    checked.push(id);
+    manager['session']('concurrent').status='starting';
+    return id==='survivor'?42:null;
+  };
+  try{
+    manager['retired'].add('retired');
+    const known=manager['session']('running');known.status='running';
+    const protectedIds=await manager.archiveProtectedIds(['running','survivor','retired','idle','survivor']);
+    assert.deepEqual(checked.sort(),['idle','survivor']);
+    assert.deepEqual(protectedIds.sort(),['concurrent','running','survivor']);
+    assert.equal(manager['sessions'].has('survivor'),false);
+    assert.equal(activeWorkspacesRpc.input.safeParse({verify:['../bad']}).success,false);
+    assert.deepEqual(await readdir(root),[]);
+  }finally{
+    manager['sessions'].clear();
+    await manager.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});

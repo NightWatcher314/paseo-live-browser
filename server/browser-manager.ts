@@ -240,6 +240,20 @@ export class BrowserManager{
   }
   return ids;
  }
+ /** Only an explicit archive review needs the same orphan check used by retireWorkspace.
+  * Check the selected IDs in small batches, without loading or restoring a session. */
+ async archiveProtectedIds(verify:readonly string[]):Promise<string[]>{
+  const active=new Set(this.activeWorkspaceIds());
+  const pending=[...new Set(verify)].filter(id=>!active.has(id)&&!this.retired.has(id)&&!this.sessions.get(id)?.stopping);
+  for(let i=0;i<pending.length;i+=8){
+   await Promise.all(pending.slice(i,i+8).map(async id=>{
+    if(await this.ownedProcessId(id))active.add(id);
+   }));
+  }
+  // A browser may have started during the filesystem check.
+  for(const id of this.activeWorkspaceIds())active.add(id);
+  return [...active];
+ }
  private touch(session:LiveSession):void{session.lastActiveAt=this.now();}
  private isHibernated(session:LiveSession):boolean{return session.status==='idle'&&session.desiredRunning&&!session.starting&&!session.recoveryTimer;}
  private isSessionProtected(session:LiveSession):boolean{return this.tasks.busy(session.workspaceId)||this.agentBusy(session)||this.viewerCount(session)>0||session.manualOps>0||Boolean(session.starting)||session.stopping;}
