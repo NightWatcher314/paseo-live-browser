@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { Platform, Text, View } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LiveBrowserSurface, LiveBrowserWorkspacePanel } from "../client/browser";
+import { WorkspaceBrowserTabHost } from "../client/workspace-tabs";
+import { createNavigationGuard } from "../client/workspace-tabs-model";
 import { Icon, ToastHost } from "./adapter.jsx";
 import { paseoDark, paseoLight } from "./themes.js";
 
@@ -42,10 +44,24 @@ function HostTitle() {
   </View>;
 }
 
+const claimNavigation = createNavigationGuard();
+const tab = { id: "preview-tab", setTitle: title => { globalThis.__panelTitle = title; } };
+function PreviewSurface() {
+  const [screen, setScreen] = React.useState(null);
+  if (!panel || screen) return <LiveBrowserSurface {...props} params={screen} />;
+  const openOverview = () => {
+    globalThis.__navigation.push({ kind: "screen", screenId: "live-browser", overview: panel });
+    setScreen({ overview: panel });
+  };
+  return <WorkspaceBrowserTabHost {...props} context="workspace" workspaceId={panel} tab={tab} revision={0}
+    params={{ url: params.get("savedUrl") }} claimNavigation={claimNavigation}
+    WorkspaceComponent={LiveBrowserWorkspacePanel} onOpenOverview={openOverview} />;
+}
+
 createRoot(document.getElementById("root")).render(<QueryClientProvider client={queryClient}>
   <HostTitle />
   <View testID="preview-surface" style={{ flex: 1, minHeight: 0 }}>
-    {panel ? <LiveBrowserWorkspacePanel {...props} context="workspace" workspaceId={panel} /> : <LiveBrowserSurface {...props} />}
+    <PreviewSurface />
   </View>
   <ToastHost />
 </QueryClientProvider>);

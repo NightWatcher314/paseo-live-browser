@@ -13,6 +13,7 @@ import {
 } from '../shared/workspace-tabs';
 import {
   contributeWorkspaceBrowserAutomation,
+  createNavigationGuard,
   isBrowserPanelId,
   openWorkspaceBrowserPanel,
   type ClientWithWorkspaceTabs,
@@ -49,6 +50,17 @@ test('workspacePanelParamsSchema, formatWorkspaceTabTitle, and normalizeSlashBro
   assert.equal(isBrowserPanelId('live-browser'), true);
   assert.equal(isBrowserPanelId('live-browser/live-browser'), true);
   assert.equal(isBrowserPanelId('paseo/agent'), false);
+});
+
+test('a restored tab never replays an old URL, but a fresh slash command works even for the same URL', () => {
+  const claim = createNavigationGuard();
+  assert.equal(claim('one', 'browser', 0), false, 'persisted params on app reload');
+  assert.equal(claim('one', 'browser', 1), true);
+  assert.equal(claim('one', 'browser', 1), false, 'remount after unarchive');
+  assert.equal(claim('two', 'browser', 1), true, 'tab IDs can repeat in another workspace');
+  assert.equal(claim('one', 'other', 1), true);
+  assert.equal(claim('one', 'browser', 2), true);
+  assert.equal(claim('one', 'browser', 1), false, 'out-of-order delivery');
 });
 
 test('openWorkspaceBrowserPanel routes explorer/focused/background via workspaceLayout', () => {

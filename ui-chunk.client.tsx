@@ -21,8 +21,8 @@ export default function chunk() { return { api: 1, createSurfaces }; }
 function createSurfaces(client: PluginClientContext, extras?: ChunkExtras) {
   followText(extras?.text);
   const openLanguage = () => client.openSettings('language');
-  const openOverview = () => {
-    if (typeof client.openScreen === "function") client.openScreen({ screenId: "live-browser" });
+  const openOverview = (workspaceId: string) => {
+    if (typeof client.openScreen === "function") client.openScreen({ screenId: "live-browser", params: { overview: workspaceId } });
     else client.openSurface("live-browser");
   };
   const extended = client as ClientWithSubscribe;
@@ -39,7 +39,7 @@ function createSurfaces(client: PluginClientContext, extras?: ChunkExtras) {
     return chunkLifetime.attach(clearFrameCache) ? <LiveBrowserSurface {...props} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
   }
   function Workspace({ chunkLifetime, ...props }: PluginWorkspacePanelProps & { chunkLifetime: ChunkLifetime }) {
-    return chunkLifetime.attach(clearFrameCache) ? <LiveBrowserWorkspacePanel {...props} onOpenOverview={openOverview} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
+    return chunkLifetime.attach(clearFrameCache) ? <LiveBrowserWorkspacePanel {...props} onOpenOverview={() => openOverview(props.workspaceId)} onOpenLanguage={openLanguage} subscribeFrameStream={subscribeFrameStream} /> : null;
   }
   return { "live-browser": Browser, "workspace-browser": Workspace, language: BrowserLanguageSettings };
 }

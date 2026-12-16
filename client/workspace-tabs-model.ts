@@ -81,6 +81,21 @@ export type ClientWithWorkspaceTabs = PluginClientContext & {
   };
 };
 
+/**
+ * Paseo persists panel params but resets the revision to zero on layout restore.
+ * A remount in the same client can also deliver a previously handled revision.
+ * Keep only revision numbers, never URLs, for the lifetime of this plugin client.
+ */
+export function createNavigationGuard() {
+  const handled = new Map<string, number>();
+  return (workspaceId: string, tabId: string, revision: number): boolean => {
+    const key = JSON.stringify([workspaceId, tabId]);
+    if (revision <= (handled.get(key) ?? 0)) return false;
+    handled.set(key, revision);
+    return true;
+  };
+}
+
 export function isBrowserPanelId(panelId: string | null | undefined): boolean {
   return panelId === 'live-browser' || Boolean(panelId && panelId.endsWith('/live-browser'));
 }

@@ -25,6 +25,7 @@ const pages = {
   // The configured homepage a new tab opens. Tests expect its address to stay blank; `?scenario=showcase` (screenshots) gives it a URL.
   home: { title: L("Start page", "起始页"), url: scenario === "showcase" ? "https://start.example.com/" : "about:blank" },
 };
+let restoring = scenario === "restore";
 const workspaces = [
   { id: "ws-review", title: "feat/checkout-redesign", cwd: "/home/user/projects/web-app", projectId: "p-web", projectTitle: "acme/web-app" },
   { id: "ws-release", title: "release/2.4", cwd: "/home/user/projects/web-app-release", projectId: "p-web", projectTitle: "acme/web-app" },
@@ -178,7 +179,7 @@ export async function rpc(name, input) {
     case "browser.services": return { items: services[input.workspaceId] ?? [] };
     case "browser.ports": return portsReply(input);
     case "browser.input": return liveInput(input);
-    case "browser.options": return { workspaces: scenario === "none" ? [] : workspaces, profiles: [{ id: "claude-browser", name: L("Claude · Browser", "Claude · 浏览器"), provider: "claude", model: "opus" }, { id: "codex-browser", name: L("Codex · Browser", "Codex · 浏览器"), provider: "codex", model: null }] };
+    case "browser.options": return { workspaces: scenario === "none" ? [] : restoring ? workspaces.filter(item => item.id !== "ws-mobile") : workspaces, profiles: [{ id: "claude-browser", name: L("Claude · Browser", "Claude · 浏览器"), provider: "claude", model: "opus" }, { id: "codex-browser", name: L("Codex · Browser", "Codex · 浏览器"), provider: "codex", model: null }] };
     case "browser.overview": {
       const items = overviewItems(), revision = hash(stable(items.map(({ observedAt: _observedAt, ...item }) => item)));
       return input.revision === revision ? { unchanged: true, revision, checkedAt: Date.now() } : { items, revision, checkedAt: Date.now() };
@@ -220,6 +221,7 @@ export async function rpc(name, input) {
 
 // Explicit synthetic control for race and lifecycle UI tests; never connects to a daemon.
 globalThis.__browserFixture = {
+  restoreWorkspace() { restoring = false; },
   // An Agent starts listening while a sheet is open: the row appears on the next poll and flashes once.
   addPort(value = 5174, workspaceId = "ws-demo") { agentPorts.push(port(value, "node", L("New service Agent", "新服务 Agent"), "running", "local", workspaceId)); },
   switchTab(workspaceId) { const session = sessions.get(workspaceId); session.tabs.forEach(item => { item.active = !item.active; }); newDocument(workspaceId); endInput(workspaceId); },

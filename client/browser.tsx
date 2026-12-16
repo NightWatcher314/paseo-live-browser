@@ -19,7 +19,7 @@ import { bindFrameKeyboard, bindFramePointer, bindFrameWheel, cancelFrameComposi
 import { AddressField, BusyPill, InputDock, ModeSwitch, StageMessage, TabCountButton, useSheetPresence } from './chrome';
 import { computeViewportLayout, mapViewportPoint } from './viewport-geometry';
 import { BrowserOverview, recallFrame, rememberFrame, useAppForeground, useBrowserOverview } from './overview';
-import { agentStatus, currentAgentActivity, linkedAgent, pageHost } from './overview-model';
+import { agentStatus, currentAgentActivity, linkedAgent, OVERVIEW_POLL_MS, pageHost, resolveBrowserWorkspace } from './overview-model';
 import { BrowserAgentTabs } from './agent-tabs';
 import { buildAgentTabGroups, controlLooks, projectColorIdentity, tabGlyph } from './agent-tabs-model';
 import { effectiveQuality, frameDelay, frameLimits, frameTargetMs, initialPacing, recordFrame, type FramePacing } from './frame-pacing';
@@ -99,17 +99,23 @@ function BrowserSkeleton({ theme, compact, children }: { theme: Theme; compact: 
   </View>;
 }
 
-function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) {
+function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; initialOverview?: string; onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) {
   const getOptions = useRpc(optionsRpc);
   useEffect(() => retainFrameHost(props.host.id), [props.host.id]);
-  const options = useQuery({ queryKey: ['live-browser', props.host.id, 'options', translator().language, translator().hash], queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false });
   // A host keeps recent tabs mounted with display:none; their zero-size layout pauses polling.
   const [visible, setVisible] = useState(true);
   const [shortWindow, setShortWindow] = useState(false);
   const layout = useCompactLayout(props.layout.compact);
   const overview = useBrowserOverview(props.host.id, visible);
-  const [selectedId, setSelectedId] = useState(props.fixedWorkspaceId || '');
-  const [view, setView] = useState<'browser' | 'overview'>('browser');
+  const { fixedWorkspaceId } = props;
+  const options = useQuery({
+    queryKey: ['live-browser', props.host.id, 'options', translator().language, translator().hash],
+    queryFn: () => getOptions({}), staleTime: 15_000, retry: 1, refetchOnWindowFocus: false,
+    // A restored workspace without saved browser data may only appear in options.
+    refetchInterval: (query) => fixedWorkspaceId && overview.active && !query.state.data?.workspaces.some((item) => item.id === fixedWorkspaceId) ? OVERVIEW_POLL_MS : false,
+  });
+  const [selectedId, setSelectedId] = useState(props.initialOverview ?? '');
+  const [view, setView] = useState<'browser' | 'overview'>(props.initialOverview ? 'overview' : 'browser');
   const [picking, setPicking] = useState(false);
   const [orphanOpen, setOrphanOpen] = useState(false);
   const workspaces = useMemo(() => {
@@ -117,17 +123,18 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; o
     for (const item of overview.data?.items ?? []) items.set(item.workspace.id, item.workspace);
     return [...items.values()];
   }, [options.data?.workspaces, overview.data?.items]);
-  useEffect(() => {
-    if (!overview.data || !workspaces.length || workspaces.some((workspace) => workspace.id === selectedId)) return;
-    const live = overview.data.items.find((item) => item.session.status === 'running') || overview.data.items[0];
-    setSelectedId(live?.workspace.id || workspaces[0].id);
-  }, [props.fixedWorkspaceId, overview.data, workspaces, selectedId]);
-  const workspaceId = selectedId || props.fixedWorkspaceId || '';
-  const workspace = workspaces.find((item) => item.id === workspaceId) || { id: workspaceId, title: t("browserUi.workspace") };
   const items = overview.data?.items ?? noItems;
+  const workspace = resolveBrowserWorkspace(workspaces, view === 'browser' ? overview.data?.items : undefined, selectedId, fixedWorkspaceId);
+  const workspaceId = fixedWorkspaceId ?? workspace?.id ?? '';
+  useEffect(() => {
+    if (fixedWorkspaceId === undefined && workspaceId && workspaceId !== selectedId) setSelectedId(workspaceId);
+  }, [fixedWorkspaceId, workspaceId, selectedId]);
   const overviewItem = items.find((item) => item.workspace.id === workspaceId);
   const select = useCallback((id: string) => { setSelectedId(id); setView('browser'); setPicking(false); }, []);
-  const openOverview = useCallback(() => setView('overview'), []);
+  const openOverview = useCallback(() => {
+    if (fixedWorkspaceId !== undefined) props.onOpenOverview?.();
+    else setView('overview');
+  }, [fixedWorkspaceId, props.onOpenOverview]);
   const pickWorkspace = useCallback(() => setPicking(true), []);
   const refetchOverview = overview.refetch, refetchOptions = options.refetch;
   const refresh = useCallback(() => { void refetchOptions(); void refetchOverview({ cancelRefetch: false }); }, [refetchOptions, refetchOverview]);
@@ -137,18 +144,20 @@ function BrowserShell(props: PluginSurfaceProps & { fixedWorkspaceId?: string; o
   const pickerPresent = useSheetPresence(picking ? 'picker' : null);
   const { theme } = props, compact = layout.compact;
   let content: ReactNode;
-  if (view === 'overview' && (workspaceId || items.length)) content = <BrowserOverview theme={theme} compact={compact} hostId={props.host.id} items={items} loading={loading} error={failure ? errorMessage(failure) : null}
+  if (view === 'overview') content = <BrowserOverview theme={theme} compact={compact} hostId={props.host.id} items={items} loading={loading} error={failure ? errorMessage(failure) : null}
     selectedId={workspaceId} onSelect={select} onBack={workspaceId ? () => setView('browser') : undefined} onAddWorkspace={pickWorkspace}
     stale={overview.stale} active={overview.active} pending={overview.isFetching} checkedAt={overview.data?.checkedAt} onRefresh={refresh} onOpenOrphans={() => setOrphanOpen(true)} />;
-  else if (workspaceId) content = <BrowserScreen key={`${props.host.id}:${workspaceId}`} {...props} workspaceId={workspaceId} workspaceTitle={workspace.title} workspace={workspace}
+  else if (workspace) content = <BrowserScreen key={`${props.host.id}:${workspaceId}`} {...props} workspaceId={workspaceId} workspaceTitle={workspace.title} workspace={workspace}
     overviewItem={overviewItem} overviewItems={items} onSelectWorkspace={select} onOpenOverview={openOverview} onPickWorkspace={pickWorkspace}
     profiles={options.data?.profiles ?? []} compactChrome={compact || shortWindow} singleWorkspace={!!props.fixedWorkspaceId} />;
   else if (failure) content = <BrowserSkeleton theme={theme} compact={compact}><Banner theme={theme} tone="danger" message={errorMessage(failure)} action={{ label: t("browserUi.retry"), onPress: refresh }} /></BrowserSkeleton>;
-  else if (!loading && !workspaces.length) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.noWorkspacesYet")} message={t("browserUi.openAProjectInPaseoToStart")} />;
+  else if (fixedWorkspaceId !== undefined && !loading && options.data) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.workspaceNotListed")}
+    action={{ label: t("browserUi.retry"), icon: 'RefreshCw', testID: 'live-browser-workspace-retry', onPress: refresh }} />;
+  else if (fixedWorkspaceId === undefined && !loading && options.data && !workspaces.length) content = <StageMessage theme={theme} icon="FolderOpen" tone="info" title={t("browserUi.noWorkspacesYet")} message={t("browserUi.openAProjectInPaseoToStart")} />;
   else content = <BrowserSkeleton theme={theme} compact={compact} />;
   return <View testID="live-browser-shell" onLayout={(event) => { const { width, height } = event.nativeEvent.layout; setVisible(width > 0 && height > 0); setShortWindow(height > 0 && height < 500); layout.onLayout(event); }} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: theme.colors.surface0 }}>
     {content}
-    {!workspaceId ? <View style={{ position: 'absolute', right: space.md, top: space.md }}><Button theme={theme} label={t("browserUi.orphanedBrowsers")} icon="MonitorOff" onPress={() => setOrphanOpen(true)} /></View> : null}
+    {!workspaceId && view !== 'overview' ? <View style={{ position: 'absolute', right: space.md, top: space.md }}><Button theme={theme} label={t("browserUi.orphanedBrowsers")} icon="MonitorOff" onPress={() => setOrphanOpen(true)} /></View> : null}
     {orphanOpen ? <StandaloneOrphans theme={theme} hostId={props.host.id} onClose={() => setOrphanOpen(false)} /> : null}
     {pickerPresent('picker') ? <WorkspacePickerSheet theme={theme} open={picking} onClose={() => setPicking(false)} workspaces={workspaces} running={started} selectedId={workspaceId} onSelect={select} /> : null}
   </View>;
@@ -165,8 +174,8 @@ function StandaloneOrphans({ theme, hostId, onClose }: { theme: Theme; hostId: s
     onDelete={(id) => { setDeleting(id); setError(null); void remove({ workspaceId: id }).then(() => { frameCache.delete(hostId, id); void query.refetch(); }).catch((failure) => setError(errorMessage(failure))).finally(() => setDeleting(null)); }} />;
 }
 
-export function LiveBrowserSurface(props: PluginSurfaceProps & { onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={props.host.id} {...props} />; }
-export function LiveBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview?: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
+export function LiveBrowserSurface(props: PluginSurfaceProps & { params?: Record<string, string>; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={JSON.stringify([props.host.id, props.params?.overview])} {...props} initialOverview={props.params?.overview} />; }
+export function LiveBrowserWorkspacePanel(props: PluginWorkspacePanelProps & { onOpenOverview: () => void; onOpenLanguage?: () => void; subscribeFrameStream?: FrameStreamSubscriber }) { return <BrowserShell key={`${props.host.id}:${props.workspaceId}`} {...props} fixedWorkspaceId={props.workspaceId} />; }
 
 function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspaceTitle, workspace, overviewItem, overviewItems, onSelectWorkspace, onOpenOverview, onPickWorkspace, onOpenLanguage, subscribeFrameStream, profiles, compactChrome, singleWorkspace }: ScreenProps) {
   const readState = useRpc(stateRpc);
