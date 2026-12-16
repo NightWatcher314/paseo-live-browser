@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { actionRpc, startRpc, stateRpc, type BrowserOverviewItem, type BrowserSession } from '../shared/browser';
+import type { createNavigationGuard } from './workspace-tabs-model';
 import { formatWorkspaceTabTitle, type WorkspacePanelParams } from '../shared/workspace-tabs';
 
 export type WorkspacePanelTabHandle = {
@@ -20,14 +21,16 @@ function findCachedSession(
   hostId: string,
   workspaceId: string,
 ): BrowserSession | null {
-  const queries = queryClient.getQueriesData<{ items?: BrowserOverviewItem[] }>({
+  const queries = queryClient.getQueriesData<{ items: BrowserOverviewItem[]; checkedAt: number }>({
     queryKey: ['live-browser', hostId, 'overview'],
   });
+  // Locale changes can leave a second, older list in the cache. A missing
+  // entry in the newest list clears the page title after archive or stop.
+  let latest: { items: BrowserOverviewItem[]; checkedAt: number } | undefined;
   for (const [, data] of queries) {
-    const matched = data?.items?.find((item) => item.workspace.id === workspaceId);
-    if (matched?.session) return matched.session;
+    if (data && (!latest || data.checkedAt > latest.checkedAt)) latest = data;
   }
-  return null;
+  return latest?.items.find((item) => item.workspace.id === workspaceId && item.session.workspaceId === workspaceId)?.session ?? null;
 }
 
 /**
@@ -37,9 +40,10 @@ function findCachedSession(
  */
 export function WorkspaceBrowserTabHost({
   WorkspaceComponent,
+  claimNavigation,
   chunkLifetime,
   ...panelProps
-}: WorkspacePanelPropsV2 & { WorkspaceComponent: ComponentType<any>; chunkLifetime: unknown }) {
+}: WorkspacePanelPropsV2 & { WorkspaceComponent: ComponentType<any>; claimNavigation: ReturnType<typeof createNavigationGuard>; chunkLifetime: unknown }) {
   const queryClient = useQueryClient();
   const readState = useRpc(stateRpc);
   const startBrowser = useRpc(startRpc);
@@ -49,12 +53,10 @@ export function WorkspaceBrowserTabHost({
 
   const [session, setSession] = useState<BrowserSession | null>(() => findCachedSession(queryClient, host.id, workspaceId));
   const lastTitleRef = useRef<string | null | undefined>(undefined);
-  const lastHandledUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     const syncFromCache = () => {
-      const cached = findCachedSession(queryClient, host.id, workspaceId);
-      if (cached) setSession(cached);
+      setSession(findCachedSession(queryClient, host.id, workspaceId));
     };
     syncFromCache();
     return queryClient.getQueryCache().subscribe((event) => {
@@ -75,18 +77,15 @@ export function WorkspaceBrowserTabHost({
 
   useEffect(() => {
     if (typeof tab?.setTitle !== 'function') return;
-    const nextTitle = formatWorkspaceTabTitle(session);
+    const nextTitle = formatWorkspaceTabTitle(session?.workspaceId === workspaceId ? session : null);
     if (lastTitleRef.current === nextTitle) return;
     lastTitleRef.current = nextTitle;
     tab.setTitle(nextTitle);
-  }, [tab, session]);
+  }, [tab, session, workspaceId]);
 
   useEffect(() => {
     const targetUrl = params?.url?.trim();
-    if (!targetUrl) return;
-    const urlKey = `${revision}:${targetUrl}`;
-    if (lastHandledUrlRef.current === urlKey) return;
-    lastHandledUrlRef.current = urlKey;
+    if (!targetUrl || !claimNavigation(workspaceId, tab?.id ?? '', revision)) return;
     void (async () => {
       try {
         const current = await readState({ workspaceId });
@@ -97,7 +96,7 @@ export function WorkspaceBrowserTabHost({
         // Leave error display to BrowserShell.
       }
     })();
-  }, [params?.url, revision, readState, startBrowser, runAction, workspaceId]);
+  }, [claimNavigation, tab?.id, params?.url, revision, readState, startBrowser, runAction, workspaceId]);
 
   return <WorkspaceComponent {...panelProps} chunkLifetime={chunkLifetime} />;
 }

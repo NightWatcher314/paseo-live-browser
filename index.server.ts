@@ -5,6 +5,7 @@ import type { PluginServerContext, PluginHandlerContext, PluginLifecycleEvents, 
 import { actionRpc, agentRpc, deleteOrphanRpc, diagnosticsRpc, frameRpc, inputRpc, optionsRpc, orphanRpc, overviewRpc, portsRpc, readPageRpc, servicesRpc, startRpc, stateRpc, stopOrphanRpc, type BrowserSession } from './shared/browser';
 import { applySharedStateRpc, DEFAULT_RUNTIME_SETTINGS, downloadsManageRpc, profileManageRpc, runtimeSettings, saveSharedStateRpc, storageStateStatusRpc, type RuntimeSettingsValues } from './shared/fork-settings';
 import { frameStreamSubscription } from './shared/screencast';
+import { activeWorkspacesRpc } from './shared/active-workspaces';
 import { browserActivitySubscription } from './shared/workspace-tabs';
 import { BrowserManager, withoutAddresses } from './server/browser-manager';
 import { BrowserAgentDirectory, BrowserAgentService, WorkspaceDirectory, browserOptions, workspaceServices, type PaseoWorkspace } from './server/service';
@@ -117,6 +118,9 @@ export default function contribute(server:PluginServerContext,deps:{manager?:Bro
   manager.setAgentAvailability(session.workspaceId,availability);return {...session,agentAvailability:availability};
  };
  handle(optionsRpc,async(_input,{paseo})=>{await restore(paseo);return browserOptions(paseo,directory);});
+ handle(activeWorkspacesRpc,async({verify})=>({
+  workspaceIds:verify?.length?await manager.archiveProtectedIds(verify):manager.activeWorkspaceIds(),
+ }));
  handle(overviewRpc,async({revision},{paseo})=>{await restore(paseo);const result=await overview.list(paseo);return revision&&revision===result.revision?{unchanged:true,revision,checkedAt:result.checkedAt}:result;});
  handle(startRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return linkedState(paseo,await manager.start(workspaceId));});
  handle(stateRpc,async({workspaceId},{paseo})=>{await validate(paseo,workspaceId);return linkedState(paseo,await manager.state(workspaceId));});

@@ -8,6 +8,7 @@ import { createClientI18n, useI18n } from './client/i18n-client';
 import { RuntimeSettingsScreen } from './client/fork-settings';
 import {
   contributeWorkspaceBrowserAutomation,
+  createNavigationGuard,
   openWorkspaceBrowserPanel,
   type ClientWithWorkspaceTabs,
 } from './client/workspace-tabs-model';
@@ -34,8 +35,9 @@ export default function contribute(client: PluginClientContext) {
   const lazy = lazySurfaces(client, { rpc: getClientChunk, manifest: UI_CHUNK, label: () => t('boot.name'), text: i18n });
   const Browser = lazy('live-browser'), Workspace = lazy('workspace-browser');
   const LiveBrowserSurface = (props: any) => <Browser {...props} chunkLifetime={lifetime} />;
+  const claimNavigation = createNavigationGuard();
   const WorkspacePanel = (props: WorkspacePanelPropsV2) => (
-    <WorkspaceBrowserTabHost {...props} WorkspaceComponent={Workspace} chunkLifetime={lifetime} />
+    <WorkspaceBrowserTabHost key={JSON.stringify([props.host.id, props.workspaceId, props.tab?.id])} {...props} claimNavigation={claimNavigation} WorkspaceComponent={Workspace} chunkLifetime={lifetime} />
   );
   const extendedClient = client as ClientWithWorkspaceTabs;
   cleanups.push(typeof client.addScreen === 'function'

@@ -45,6 +45,40 @@ async function openPageTabs(page: Page) {
   await expect(page.getByRole("dialog", { name: /^标签页/ })).toBeVisible();
 }
 
+test("fixed workspace waits for restore without starting or operating another browser", async ({ page }) => {
+  const errors = await open(page, "?panel=ws-mobile&scenario=restore&savedUrl=https://old.example.com");
+  const retry = page.getByTestId("live-browser-workspace-retry");
+  await expect(retry).toBeVisible();
+  await expect(page.getByTestId("live-browser-image")).toHaveCount(0);
+  await page.evaluate(() => (globalThis as any).__browserFixture.restoreWorkspace());
+  await retry.click();
+  await expect(page.getByTestId("live-browser-start")).toBeVisible();
+  await expect(page.getByText(/移动端页面优化/).first()).toBeVisible();
+  expect(await writes(page)).toEqual([]);
+  expect(await page.evaluate(() => (globalThis as any).__panelTitle)).toBeNull();
+  await page.getByTestId("live-browser-start").click();
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  const scoped = (await calls(page)).filter(call => call.input.workspaceId);
+  expect(scoped.every(call => call.input.workspaceId === "ws-mobile")).toBe(true);
+  expect(scoped.filter(call => call.name === "browser.start")).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("fixed workspace opens All browsers on the standalone screen before switching", async ({ page }) => {
+  const errors = await open(page, "?panel=ws-release");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (globalThis as any).__panelTitle)).toContain("Acme Docs");
+  await page.getByTestId("live-browser-workspace-picker").click();
+  await expect(page.getByTestId("live-browser-overview-card-ws-release")).toBeVisible();
+  expect(await page.evaluate(() => (globalThis as any).__navigation)).toEqual([{ kind: "screen", screenId: "live-browser", overview: "ws-release" }]);
+  await page.getByTestId("live-browser-overview-card-ws-review").click();
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  if (desktop(page)) await expect(page.getByTestId("live-browser-agent-tab-ws-review")).toHaveAttribute("aria-selected", "true");
+  else await expect(page.getByTestId("live-browser-workspace-picker")).toHaveAttribute("aria-label", /浏览器验收 Agent/);
+  expect(await writes(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("watching needs at most two chrome rows and switching browsers never writes", async ({ page }) => {
   const errors = await open(page);
   await expect(page.getByTestId("live-browser-image")).toBeVisible();

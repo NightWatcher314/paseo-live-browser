@@ -1,11 +1,22 @@
 import { t, type MessageId } from '../shared/text';
-import type { BrowserActivity, BrowserOverviewItem, BrowserOverviewResult, BrowserSession } from '../shared/browser';
+import type { BrowserActivity, BrowserOverviewItem, BrowserOverviewResult, BrowserSession, BrowserWorkspace } from '../shared/browser';
 import type { Tone } from './kit';
 
 export type OverviewData = { items: BrowserOverviewItem[]; checkedAt: number; revision?: string };
 /** Browser activity has no push channel; unchanged polls cost a few bytes thanks to the revision. */
 export const OVERVIEW_POLL_MS = 5000;
 export const OVERVIEW_STALE_MS = 12_000;
+
+/** Only the standalone browser can choose a default when the last selection disappears. */
+export function resolveBrowserWorkspace(
+  workspaces: readonly BrowserWorkspace[], items: readonly BrowserOverviewItem[] | undefined,
+  selectedId: string, fixedWorkspaceId?: string,
+): BrowserWorkspace | undefined {
+  const selected = workspaces.find((workspace) => workspace.id === (fixedWorkspaceId ?? selectedId));
+  if (fixedWorkspaceId !== undefined || selected || !items) return selected;
+  const live = items.find((item) => item.session.status === 'running') ?? items[0];
+  return live?.workspace ?? workspaces[0];
+}
 
 /** Only a foreground app polls: iOS "inactive" (notification centre, calls, app switcher) counts as hidden like "background". */
 export function isForeground(state: string | null | undefined): boolean {
@@ -65,7 +76,7 @@ export function currentAgentActivity(session: BrowserSession | null | undefined)
   return [...(session?.activity ?? [])].filter((activity) => activity.source === 'agent' && activity.status === 'running').sort((left, right) => right.startedAt - left.startedAt)[0];
 }
 export function linkedAgent(item: BrowserOverviewItem | undefined, session: BrowserSession | null | undefined = item?.session): LinkedAgent {
-  return item?.agent && item.agent.id === session?.agentId ? item.agent : null;
+  return item?.agent && item.workspace.id === session?.workspaceId && item.agent.id === session.agentId ? item.agent : null;
 }
 export function agentStatus(agent: LinkedAgent): string {
   if (!agent) return t("browserOverview.noLinkedAgentYet");

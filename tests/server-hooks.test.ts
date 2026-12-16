@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PaseoWorkspace } from '../server/service';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server';
-import type { BrowserManager } from '../server/browser-manager';
+import { BrowserManager } from '../server/browser-manager';
+import { activeWorkspacesRpc } from '../shared/active-workspaces';
 import { WorkspaceDirectory } from '../server/service';
 import type { BrowserSession } from '../shared/browser';
 import type { AgentPortService } from '../server/agent-ports';
@@ -130,6 +134,51 @@ test('live input reaches the manager after workspace validation; services come f
   assert.deepEqual(services.items,[{name:'web',port:5173,running:true,health:'healthy',url:'http://127.0.0.1:5173/'},{name:'docs',port:null,running:false,health:null,url:'http://docs--demo.localhost:6767'}]);
 });
 
+test('archive checks return only active IDs without restoring or looking up workspaces',async()=>{
+  const {server,rpc,manager,restored,directories}=host();
+  let ids=['one','two'];
+  manager.activeWorkspaceIds=()=>ids;
+  manager.state=async()=>assert.fail('must not inspect browser pages');
+  const cleanup=contribute(server,{manager});
+  try{
+    const active=rpc.get('browser.active_workspaces')!;
+    const context={paseo:{get workspaces(){return assert.fail('must not list workspaces');}}};
+    const result=await active(activeWorkspacesRpc.input.parse({}),context);
+    assert.deepEqual(result,{workspaceIds:['one','two']});
+    assert.deepEqual(activeWorkspacesRpc.output.parse(result),result);
+    ids=[];
+    assert.deepEqual(await active({},context),{workspaceIds:[]},'each call takes a fresh snapshot');
+    assert.deepEqual(restored,[]);
+    assert.deepEqual(directories,[]);
+  }finally{await cleanup();}
+});
+
+test('archive snapshot includes in-flight starts and recoveries, excluding stopped, hibernated and retired sessions',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'live-browser-active-'));
+  const manager=new BrowserManager({runtimeRoot:root,dataRoot:join(root,'data')});
+  const timer=setTimeout(()=>{},60_000);
+  try{
+    assert.deepEqual(manager.activeWorkspaceIds(),[]);
+    // Seed only the manager's in-memory lifecycle state, without launching a browser.
+    for(const status of ['running','starting','recovering','error','idle'] as const)manager['session'](status).status=status;
+    manager['session']('in-flight').starting=Promise.resolve();
+    manager['session']('scheduled').recoveryTimer=timer;
+    manager['session']('hibernated').desiredRunning=true;
+    Object.assign(manager['session']('stopping'),{status:'running',starting:Promise.resolve(),stopping:true});
+    manager['session']('archived').status='running';
+    manager['retired'].add('archived');
+    assert.deepEqual(manager.activeWorkspaceIds().sort(),['in-flight','recovering','running','scheduled','starting']);
+    manager['session']('running').status='idle';
+    assert.deepEqual(manager.activeWorkspaceIds().sort(),['in-flight','recovering','scheduled','starting']);
+    assert.deepEqual(await readdir(root),[],'the snapshot leaves the runtime directory untouched');
+  }finally{
+    clearTimeout(timer);
+    manager['sessions'].clear();
+    await manager.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
 test('an unchanged overview answers with its revision only',async()=>{
   const {server,rpc,manager}=host();
   const paseo={workspaces:{list:async()=>({entries:[workspace('one')],pageInfo:{hasMore:false}})}};
@@ -171,4 +220,29 @@ test('ports of Agents: listed after workspace validation, unchanged lists cost a
   events.get('agent.archived')!({agent:{id:'agent-8',workspaceId:null}},{paseo});
   events.get('agent.turn_started')!({agent:{id:'agent-9',workspaceId:'one'},turnId:null},{paseo});
   assert.deepEqual(invalidated,['agent-7','agent-8','agent-9'],'lifecycle events drop the Agent\'s cached title and state');
+});
+
+test('archive verification checks selected orphans without loading a session and rechecks concurrent starts',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'live-browser-archive-'));
+  const manager=new BrowserManager({runtimeRoot:root,dataRoot:join(root,'data')});
+  const checked:string[]=[];
+  manager['ownedProcessId']=async(id:string)=>{
+    checked.push(id);
+    manager['session']('concurrent').status='starting';
+    return id==='survivor'?42:null;
+  };
+  try{
+    manager['retired'].add('retired');
+    const known=manager['session']('running');known.status='running';
+    const protectedIds=await manager.archiveProtectedIds(['running','survivor','retired','idle','survivor']);
+    assert.deepEqual(checked.sort(),['idle','survivor']);
+    assert.deepEqual(protectedIds.sort(),['concurrent','running','survivor']);
+    assert.equal(manager['sessions'].has('survivor'),false);
+    assert.equal(activeWorkspacesRpc.input.safeParse({verify:['../bad']}).success,false);
+    assert.deepEqual(await readdir(root),[]);
+  }finally{
+    manager['sessions'].clear();
+    await manager.close();
+    await rm(root,{recursive:true,force:true});
+  }
 });

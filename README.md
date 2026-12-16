@@ -72,6 +72,10 @@ Open **⋯ → Diagnostics** in the browser view to confirm Chromium, agent tool
 3. Agents talk to `live_browser`, a small bridge in front of Playwright MCP. The bridge allows a fixed list of tools, applies manual takeover, refuses request headers and bodies, keeps uploads inside the workspace folder, and routes navigation through the same address rules as the panel.
 4. Until an agent calls a browser tool, the bridge answers MCP discovery and listing itself, so starting an agent never starts a browser.
 
+Workspace tabs and Explorer panels always control their own workspace. After you unarchive a workspace, the panel waits for it to reappear. If its browser has stopped, select **Start browser**. To switch workspaces, choose **All browsers** and select a browser on the standalone Live Browser screen.
+
+For archive checks, the read-only RPC `browser.active_workspaces` takes `{}` and returns `{ workspaceIds: string[] }` for browsers running, starting or recovering on this daemon. It reads only in-memory status and skips stopping, archived and hibernating sessions. It never opens pages or restores saved browsers. At confirmation, pass `{ verify: [workspaceId] }` to include browsers that outlived a plugin restart for the selected workspaces.
+
 ### Repeatable browser checks
 
 Use `browser_batch` for up to 30 known steps on the active tab. This example opens a preview, waits for the result and returns both the text and the screenshot in one response.

@@ -54,7 +54,7 @@
     "disconnectedFromTheServerReconnectToContinue": "Disconnected from the server. Reconnect to continue.",
     "thePageOrControllerChangedUnconfirmedInput": "The page or controller changed. Unconfirmed input was not sent. Check the current page before typing again.",
     "loading": "Loading",
-    "workspace": "Workspace",
+    "workspaceNotListed": "Workspace not found. Checking again…",
     "retry": "Retry",
     "noWorkspacesYet": "No workspaces yet",
     "openAProjectInPaseoToStart": "Open a project in Paseo to start its Live Browser.",

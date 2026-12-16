@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tabGlyph } from '../client/agent-tabs-model';
-import { actionTitle, browserBadge, matchesOverviewFilter, matchesOverviewSearch, overviewCounts, pageHost, readable } from '../client/overview-model';
+import { actionTitle, browserBadge, linkedAgent, resolveBrowserWorkspace, matchesOverviewFilter, matchesOverviewSearch, overviewCounts, pageHost, readable } from '../client/overview-model';
 import type { BrowserOverviewItem, BrowserSession } from '../shared/browser';
 
 function item(id:string,session:Partial<BrowserSession>={},agent:Partial<NonNullable<BrowserOverviewItem['agent']>>|null=null):BrowserOverviewItem {
@@ -13,6 +13,31 @@ function item(id:string,session:Partial<BrowserSession>={},agent:Partial<NonNull
   };
 }
 const running=(source:'agent'|'manual')=>[{id:'a',source,action:'browser_click',status:'running' as const,tabId:null,pageTitle:'',pageUrl:'',startedAt:1,endedAt:null}];
+
+test('a fixed panel waits for its own workspace through archive, empty lists and restore', () => {
+  const other = item('other', {}, { needsPermission: true });
+  const own = item('own', { status: 'idle' });
+  const resolve = (entries: BrowserOverviewItem[]) => resolveBrowserWorkspace(
+    entries.map((entry) => entry.workspace), entries, other.workspace.id, own.workspace.id,
+  );
+  assert.equal(resolve([own, other]), own.workspace);
+  assert.equal(resolve([other]), undefined);
+  assert.equal(resolve([]), undefined);
+  assert.equal(resolve([other, own]), own.workspace);
+  assert.equal(resolveBrowserWorkspace([own.workspace], [], '', 'own'), own.workspace, 'an unused workspace can appear only in options');
+  assert.equal(linkedAgent(other, { ...own.session, agentId: other.session.agentId }), null);
+});
+
+test('the standalone screen can choose a default and switch back to an idle workspace', () => {
+  const idle = item('idle', { status: 'idle' });
+  const live = item('live');
+  const workspaces = [idle.workspace, live.workspace];
+  assert.equal(resolveBrowserWorkspace([], [], ''), undefined);
+  assert.equal(resolveBrowserWorkspace(workspaces, undefined, ''), undefined, 'wait for overview');
+  assert.equal(resolveBrowserWorkspace(workspaces, [], ''), idle.workspace);
+  assert.equal(resolveBrowserWorkspace(workspaces, [idle, live], 'missing'), live.workspace);
+  assert.equal(resolveBrowserWorkspace(workspaces, [idle, live], 'idle'), idle.workspace);
+});
 
 test('page identity for meta lines keeps host and path but never credentials, query or fragment',()=>{
   assert.equal(pageHost('https://user:pass@example.com:8443/docs/page?token=secret#top'),'example.com:8443/docs/page');

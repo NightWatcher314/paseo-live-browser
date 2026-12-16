@@ -54,7 +54,7 @@
     "disconnectedFromTheServerReconnectToContinue": "与服务器的连接已断开，重新连接后可继续。",
     "thePageOrControllerChangedUnconfirmedInput": "网页或控制方已经变化，输入法里还没确认的文字没有发送。请看清当前页面后再输入。",
     "loading": "加载中",
-    "workspace": "工作区",
+    "workspaceNotListed": "暂时找不到此工作区，正在重新检查…",
     "retry": "重试",
     "noWorkspacesYet": "还没有工作区",
     "openAProjectInPaseoToStart": "在 Paseo 中打开项目后，就能为它启动 Live Browser。",
