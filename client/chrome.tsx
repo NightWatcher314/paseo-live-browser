@@ -63,20 +63,39 @@ export function TabCountButton({ theme, count, onPress, size = 'sm' }: { theme: 
  * Who is in control, drawn like the kit's small Segmented in the control colours: Agent violet, 手动 amber, the
  * current one on a tinted segment. Kept local because React Native Web ignores `accessibilityState`, so the selected
  * mode needs `aria-selected`, and the two options keep stable test IDs. Phones show the icon of the current mode only.
- * Re-selecting the current mode sends nothing; the switch is inert while an action runs.
+ * A temporary takeover turns the selected manual segment into a lock button. The daemon owns the deadline.
  */
-export function ModeSwitch({ theme, mode, onChange, disabled, compact }: { theme: Theme; mode: ControlMode; onChange: (mode: ControlMode) => void; disabled: boolean; compact: boolean }) {
+export function ModeSwitch({ theme, mode, onChange, disabled, compact, autoReturnAt, onExpire }: {
+  theme: Theme; mode: ControlMode; onChange: (mode: ControlMode) => void; disabled: boolean; compact: boolean; autoReturnAt?: number | null; onExpire: () => void;
+}) {
+  const [, redraw] = useState(0);
+  const seconds = autoReturnAt ? Math.max(0, Math.ceil((autoReturnAt - Date.now()) / 1000)) : 0;
+  useEffect(() => {
+    if (!autoReturnAt) return;
+    // Align one local update to each displayed second. The last tick asks the daemon to confirm the handoff.
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const remaining = autoReturnAt - Date.now();
+      if (remaining <= 1000) timer = setTimeout(onExpire, Math.max(0, remaining + 80));
+      else timer = setTimeout(() => { redraw((n) => n + 1); schedule(); }, remaining % 1000 || 1000);
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [autoReturnAt, onExpire]);
   const { colors } = theme;
   const options = [{ value: 'agent', testID: 'live-browser-agent-mode', ...controlLooks.agent }, { value: 'manual', testID: 'live-browser-manual', ...controlLooks.manual }] as const;
   return <View testID="live-browser-mode" accessibilityRole="tablist" accessibilityLabel={t("browserChrome.controlMode")} aria-disabled={disabled} pointerEvents={disabled ? 'none' : 'auto'}
     style={{ flexDirection: 'row', padding: space.xxs, gap: space.xxs, borderRadius: radius.md, backgroundColor: colors.surface2, opacity: disabled ? 0.5 : 1 }}>
     {options.map((option) => {
       const selected = option.value === mode;
-      return <Pressable key={option.value} testID={option.testID} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected, disabled }} aria-selected={selected} disabled={disabled}
-        onPress={() => { if (!selected) onChange(option.value); }} hitSlop={{ top: 6, bottom: 6 }}
+      const lock = !!autoReturnAt && option.value === 'manual';
+      const countdown = seconds > 0 && option.value === 'agent';
+      const label = lock ? t('browserChrome.keepManual') : countdown ? t('browserChrome.returnToAgent', { seconds }) : option.label;
+      return <Pressable key={option.value} testID={option.testID} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected, disabled }} aria-selected={selected} disabled={disabled}
+        onPress={() => { if (!selected || lock) onChange(option.value); }} hitSlop={{ top: 6, bottom: 6 }}
         style={(state) => ({ flexDirection: 'row', alignItems: 'center', gap: space.xs + 1, minHeight: 24, paddingHorizontal: space.sm, borderRadius: radius.sm, backgroundColor: selected ? hue(theme, option.hue, 'soft') : (state as Interaction).hovered ? colors.surface1 : 'transparent', borderWidth: selected ? hairline : 0, borderColor: hue(theme, option.hue, 'line') })}>
-        {compact && !selected ? null : <Icon name={option.icon} size={14} color={hue(theme, option.hue)} />}
-        <Text numberOfLines={1} style={{ color: selected ? hue(theme, option.hue, 'text') : colors.foregroundMuted, fontSize: fontSize.small, fontWeight: selected ? '500' : '400' }}>{option.label}</Text>
+        {compact && !selected ? null : <Icon name={lock ? 'Lock' : option.icon} size={14} color={hue(theme, option.hue)} />}
+        <Text numberOfLines={1} style={{ color: selected ? hue(theme, option.hue, 'text') : colors.foregroundMuted, fontSize: fontSize.small, fontVariant: ['tabular-nums'], fontWeight: selected ? '500' : '400' }}>{compact && countdown ? t('browserChrome.returnToAgentShort', { seconds }) : label}</Text>
       </Pressable>;
     })}
   </View>;

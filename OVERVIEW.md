@@ -9,7 +9,7 @@ Workspaces using the same profile share a browser but keep separate tabs and dow
 - A live view streamed over Paseo's own connection (CDP screencast in WebP, JPEG fallback), with tabs, address bar, typing tray, device presets, reader, diagnostics and activity list.
 - Placement in a workspace tab, the right sidebar (Explorer), the Command Center, `/live-browser [url]`, and an overview of every workspace browser.
 - Automatic attachment: interactive workspace agents get `live_browser`, but the browser starts only on the first browser tool call, and only then does the workspace tab open. Leftover tabs whose browser has stopped are closed when Paseo loads.
-- Clicking or scrolling the page takes over from the agent; in Agent mode, navigating asks first and acts only if the confirmed page is still there.
+- Scrolling takes control for 3 idle seconds and an ordinary click for 5. Choose **Stay manual** to stay in control. Editing and detected login forms keep control with you.
 - Agent tools beyond Playwright MCP: `browser_batch` (up to 30 steps per call), compact snapshots (`interactiveOnly`, `filter`), `browser_read_page`, `browser_diagnostics`, `browser_profile` (switch, fork or isolate the login profile) and `browser_downloads` (copy downloads into the workspace).
 - Typing straight onto the page, input methods included; input meant for a page that has since changed is dropped, never replayed. The panel or the agent answers web dialogs.
 - One tap opens a workspace service, or a port one of your agents opened, in a new tab; a port held after its agent stopped shows amber.
@@ -30,7 +30,7 @@ English and Simplified Chinese are built in. The device language is used unless 
 
 ## Browser Agent
 
-For a self-contained multi-step check, a workspace main agent can call `browser_task`. Set up a Paseo Agent profile named `browser` with an explicit model. A temporary child uses that profile's permissions and the workspace browser. The caller receives its answer and selected screenshots. Manual takeover stops the task. Paseo archives the child and retains its history. See [delegating a browser task](README.md#delegate-a-browser-task).
+For a self-contained multi-step check, a workspace main agent can call `browser_task`. Set up a Paseo Agent profile named `browser` with an explicit model. A temporary child uses that profile's permissions and the workspace browser. The caller receives its answer and selected screenshots. A temporary takeover lets the worker wait and recheck the page. Locking manual control stops the task. Paseo archives the child and retains its history. See [delegating a browser task](README.md#delegate-a-browser-task).
 
 With **Attach to workspace main agents** on (the default), every interactive workspace agent gets the `live_browser` MCP server when it opens; subagents get it only if **Also attach to subagents** is on. Until the agent calls a browser tool, the bridge answers MCP discovery and listing itself and no browser starts. Separately, **⋯ → Connect browser Agent** creates a dedicated Agent with your chosen profile and sends a short setup message; a closed browser Agent is reused.
 

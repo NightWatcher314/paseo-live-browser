@@ -98,6 +98,97 @@ test("mode switch sends one write per change, ignores the current mode and is in
   expect((await actions(page, "mode")).map(call => call.input.action?.mode)).toEqual(["manual", "agent"]);
 });
 
+test("temporary control: a click counts down, locks using the same deadline and returns immediately on request", async ({ page }) => {
+  const errors = await open(page, "?scenario=calm&theme=light");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await pressPicture(page, 145, 100, !desktop(page));
+  const agent = page.getByTestId("live-browser-agent-mode"), manual = page.getByTestId("live-browser-manual");
+  await expect(agent).toHaveAttribute("aria-label", "5 秒后交还 Agent");
+  await expect(manual).toHaveText("保持手动");
+  expect(await noOverflow(page)).toBe(true);
+  await expect(agent).toHaveAttribute("aria-label", "4 秒后交还 Agent");
+  await manual.click();
+  await expect(manual).toHaveText("手动");
+  await expect(manual).toHaveAttribute("aria-selected", "true");
+  expect((await actions(page)).map(call => call.input.action?.kind)).toEqual(["takeover", "hold"]);
+  expect((await liveEvents(page)).filter(event => ["click", "down", "up"].includes(event.kind))).toEqual([]);
+  await agent.click();
+  await expect(agent).toHaveAttribute("aria-selected", "true");
+  expect(errors).toEqual([]);
+});
+
+test("temporary control: scrolling renews the countdown and the daemon returns control without a client write", async ({ page }) => {
+  const errors = await open(page, "?scenario=calm");
+  const agent = page.getByTestId("live-browser-agent-mode");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  const scroll = () => page.getByTestId("live-browser-frame").dispatchEvent("wheel", { deltaY: 140 });
+  await scroll();
+  await expect(agent).toHaveAttribute("aria-label", "3 秒后交还 Agent");
+  await expect(agent).toHaveAttribute("aria-label", "2 秒后交还 Agent");
+  await scroll();
+  await expect(agent).toHaveAttribute("aria-label", "3 秒后交还 Agent");
+  await expect(agent).toHaveAttribute("aria-selected", "true", { timeout: 4500 });
+  expect((await actions(page)).map(call => call.input.action?.kind)).toEqual(["takeover"]);
+  expect((await liveEvents(page)).map(event => event.kind)).toEqual(["scroll"]);
+  expect(errors).toEqual([]);
+});
+
+test("temporary control: wheels during takeover are coalesced and an address draft holds control", async ({ page }) => {
+  const errors = await open(page, "?scenario=calm");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await page.getByTestId("live-browser-frame").evaluate(frame => {
+    for (let i = 0; i < 3; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: 70 }));
+  });
+  await expect.poll(async () => (await liveEvents(page)).length).toBe(1);
+  const first = (await actions(page, "takeover"))[0].input.action?.then as LiveEvent;
+  expect(await liveEvents(page)).toEqual([{ kind: "scroll", deltaX: 0, deltaY: first.deltaY! * 2 }]);
+  const address = page.getByTestId("live-browser-address");
+  await address.fill("https://example.com/draft");
+  await expect(page.getByTestId("live-browser-manual")).toHaveText("手动");
+  await expect(address).toHaveValue("https://example.com/draft");
+  await expect(address).toBeFocused();
+  expect((await actions(page)).map(call => call.input.action?.kind)).toEqual(["takeover", "hold"]);
+  expect(errors).toEqual([]);
+});
+
+test("temporary control: opening the keyboard or composing holds the page before sending any text", async ({ page }) => {
+  const errors = await open(page, "?scenario=calm");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  await pressPicture(page, 145, 100, !desktop(page));
+  const manual = page.getByTestId("live-browser-manual");
+  await expect(manual).toHaveText("保持手动");
+  await expect(page.getByTestId("live-browser-keyboard")).toBeEnabled();
+  if (desktop(page)) {
+    await expect.poll(() => focusedTestId(page)).toBe("live-browser-ime");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+    await expect(manual).toHaveText("手动");
+    await expect(page.getByTestId("live-browser-composing")).toContainText("输入法组合中 · ni");
+    await cdp.send("Input.insertText", { text: "你" });
+    await expect.poll(() => typed(page, "ws-review")).toBe("你");
+    await cdp.detach();
+  } else {
+    await page.getByTestId("live-browser-keyboard").click();
+    await expect(manual).toHaveText("手动");
+    expect(await liveEvents(page)).toEqual([]);
+  }
+  expect((await actions(page)).map(call => call.input.action?.kind)).toEqual(["takeover", "hold"]);
+  expect(errors).toEqual([]);
+});
+
+test("an idle stream skips redundant screenshots and still refreshes after a document change", async ({ page }) => {
+  await open(page, "?scenario=stream");
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+  const count = async (name: string) => (await calls(page)).filter(c => c.name === name && c.input.workspaceId === "ws-review").length;
+  const initial = await count("browser.frame");
+  await expect.poll(() => count("browser.state"), { timeout: 5000 }).toBeGreaterThan(1);
+  await page.waitForTimeout(250);
+  expect(await count("browser.frame")).toBe(initial);
+  await page.evaluate(() => (globalThis as any).__browserFixture.pageChanged("ws-review"));
+  await expect.poll(() => count("browser.frame"), { timeout: 5000 }).toBeGreaterThan(initial);
+  await expect(page.getByTestId("live-browser-image")).toBeVisible();
+});
+
 test("from Agent mode, back, reload and the address ask to take over first; manual control navigates at once", async ({ page }) => {
   await open(page);
   await expect(page.getByTestId("live-browser-image")).toBeVisible();

@@ -106,13 +106,33 @@ function endInput(workspaceId) { scopeVersion.set(workspaceId, (scopeVersion.get
 function pageFor(url) { return /\/pull\//.test(url) ? "pr" : /sso|login/.test(url) ? "login" : /start\.example|about:blank/.test(url) ? "home" : "docs"; }
 function requireRunning(workspaceId) { const session = sessions.get(workspaceId); if (!session || session.status !== "running") throw new Error(L("Start Live Browser first.", "请先启动 Live Browser。")); return session; }
 
+function temporaryControl(session, kind) {
+  const delay = kind === "scroll" ? 3000 : kind === "click" ? 5000 : 0;
+  const deadline = session.autoReturnAt = delay ? Date.now() + delay : null;
+  if (deadline) setTimeout(() => {
+    if (session.autoReturnAt !== deadline) return;
+    session.autoReturnAt = null;
+    session.mode = "agent";
+    endInput(session.workspaceId);
+  }, delay);
+}
+
 function act(workspaceId, action, target) {
   const session = requireRunning(workspaceId);
   if (action.kind === "takeover") {
     if (!target || target.tabId !== active(session)?.id || (target.documentScope && target.documentScope !== documentScope(session))) throw new Error(L("The page changed before you confirmed, so nothing switched to manual or ran. Check the current page and try again.", "确认之前页面已经变化，这次没有切到手动，也没有执行。请看清当前页面后再操作。"));
-    if (session.mode !== "manual") { session.mode = "manual"; endInput(workspaceId); }
+    if (session.mode !== "manual") {
+      session.mode = "manual";
+      endInput(workspaceId);
+      if (active(session).page !== "login") temporaryControl(session, action.then.kind);
+    }
     return act(workspaceId, action.then, { tabId: active(session).id, viewRevision: String(frameVersion.get(workspaceId) ?? 0), inputScope: scope(session) });
   }
+  if (action.kind === "hold") {
+    if (session.autoReturnAt === action.autoReturnAt) session.autoReturnAt = null;
+    return publicSession(session);
+  }
+  if (action.kind !== "click" && action.kind !== "scroll") session.autoReturnAt = null;
   if (session.mode !== "manual" && !["mode", "settings", "cleanup"].includes(action.kind)) throw new Error(L("The Agent is in control. Switch to manual first.", "当前由 Agent 操作，请先切换到手动。"));
   const current = active(session);
   const fresh = target && target.tabId === current?.id && (target.inputScope && action.kind !== "click" ? target.inputScope === scope(session) : target.viewRevision === String(frameVersion.get(workspaceId) ?? 0));
@@ -155,11 +175,17 @@ function liveInput(request) {
   if (session.dialog) return reply("blocked");
   const [first] = request.events;
   if (first.kind === "click" ? request.target.viewRevision !== String(frameVersion.get(request.workspaceId) ?? 0) : request.target.inputScope !== scope(session)) return reply("stale");
+  // Hover does not claim the input stream or invalidate the exact picture for the next click.
+  if (request.events.every(event => event.kind === "move")) {
+    inputSeqs.set(seqKey, request.seq);
+    return reply("applied", request.events.length, scope(session));
+  }
   if (previous && previous.viewerId !== request.viewerId) scopeVersion.set(request.workspaceId, (scopeVersion.get(request.workspaceId) ?? 0) + 1);
   inputStreams.set(request.workspaceId, { viewerId: request.viewerId, seq: request.seq }); inputSeqs.set(seqKey, request.seq);
   const show = event => event.kind === "text" ? event.text : event.kind === "key" ? `⟨${event.key}⟩` : event.kind === "click" ? "⟨click⟩" : "";
   const opener = globalThis.__dialogOnEnter?.[request.workspaceId] ? request.events.findIndex(event => event.kind === "key" && event.key === "Enter") : -1;
   const ran = opener >= 0 ? request.events.slice(0, opener + 1) : request.events;
+  for (const event of ran) if (session.autoReturnAt && event.kind !== "move") temporaryControl(session, event.kind);
   globalThis.__typed[request.workspaceId] = (globalThis.__typed[request.workspaceId] ?? "") + ran.map(show).join("");
   bump(request.workspaceId);
   if (opener >= 0) { delete globalThis.__dialogOnEnter[request.workspaceId]; session.dialog = { id: "dialog-enter", tabId: current.id, type: "confirm", message: L("Submit now?", "确定提交吗？"), defaultValue: "", openedAt: Date.now() }; endInput(request.workspaceId); return reply("blocked", opener, null, true); }

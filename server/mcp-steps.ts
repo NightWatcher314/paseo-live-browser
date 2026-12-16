@@ -46,10 +46,23 @@ export function validateBatch(
 export async function runBatch(
   args: Batch,
   call: (tool: string, input: Record<string, unknown>) => Promise<McpToolResult>,
+  signal?: AbortSignal,
 ): Promise<McpToolResult> {
   const { steps } = args;
   const compact = args.output !== 'full';
-  const results = [];
+  const results: { index: number; tool: string; ok: boolean; output?: string; truncated?: boolean }[] = [];
+  const batch = {
+    interrupted(reviewStepIndex?: number): McpToolResult {
+      const progress = {
+        ok: false, interrupted: true, completedSteps: results.length, totalSteps: steps.length,
+        steps: results.map(({ index, tool, ok }) => ({ index, tool, ok })),
+        nextStepIndex: reviewStepIndex === undefined && results.length < steps.length ? results.length : null,
+        reviewStepIndex,
+        message: 'The user has taken control. After handoff, inspect the current page and verify any uncertain step. Do not replay prior actions.',
+      };
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify(progress) }] };
+    },
+  };
   const stop = args.stopOnError !== false;
   const final = args.finalSnapshot;
   const imageIndex = args.returnLastScreenshot === true ? steps.findLastIndex(step => step.tool === 'browser_take_screenshot') : -1;
@@ -57,8 +70,14 @@ export async function runBatch(
   let failed = false;
   for (const [index, step] of steps.entries()) {
     const { tool } = step;
-    // Transport/lease failures always abort, even if ordinary tool errors may continue.
-    const result = await call(tool, step.arguments ?? {});
+    if (signal?.aborted) return batch.interrupted();
+    // An in-flight write may already have landed. Wait for its result before reporting progress.
+    let result: McpToolResult;
+    try { result = await call(tool, step.arguments ?? {}); }
+    catch (error) {
+      if (signal?.aborted) return batch.interrupted(index);
+      throw error;
+    }
     let ok = !result.isError;
     let output = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
     if (ok && index === imageIndex) {
@@ -77,13 +96,22 @@ export async function runBatch(
     const truncated = tool !== 'browser_read_page' && output.length > 4000;
     if (truncated) output = output.slice(0, 4000) + '…';
     results.push({ index, tool, ok, ...(output ? { output } : {}), ...(truncated ? { truncated } : {}) });
+    if (signal?.aborted) return batch.interrupted();
     if (!ok) {
       failed = true;
       if (stop) break;
     }
     const delay = step.delayMs;
     if (typeof delay === 'number' && delay > 0) {
-      await new Promise(resolve => setTimeout(resolve, Math.min(10000, delay)));
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', listener.cancel);
+          resolve();
+        }, Math.min(10000, delay));
+        const listener = { cancel() { clearTimeout(timer); resolve(); } };
+        signal?.addEventListener('abort', listener.cancel, { once: true });
+      });
+      if (signal?.aborted) return batch.interrupted();
     }
   }
   let finalSnapshot: string | undefined;
@@ -91,7 +119,13 @@ export async function runBatch(
   if ((final === true || (final && typeof final === 'object' && !Array.isArray(final))) && !(failed && stop)) {
     const options = final === true ? {} : final as Record<string, unknown>;
     const { interactiveOnly, filter, maxLines } = options;
-    const result = await call('browser_snapshot', { interactiveOnly, filter, maxLines });
+    let result: McpToolResult;
+    try { result = await call('browser_snapshot', { interactiveOnly, filter, maxLines }); }
+    catch (error) {
+      if (signal?.aborted) return batch.interrupted();
+      throw error;
+    }
+    if (signal?.aborted) return batch.interrupted();
     const text = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
     if (result.isError) {
       failed = true;

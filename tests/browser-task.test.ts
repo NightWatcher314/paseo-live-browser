@@ -168,3 +168,43 @@ test('cancel while create is pending never prompts the late child and archives i
   assert.deepEqual(f.prompts, []);
   assert.deepEqual(f.archived, ['worker']);
 });
+
+test('chat handoff requires the latest user message after the last manual input on the bound parent', async () => {
+  const f = fixture();
+  const now = Date.now();
+  const entry = (text: string, type = 'user_message', at = now - 10) => ({ item: { type, text }, timestamp: new Date(at).toISOString() });
+  const page = { agentId: 'parent', entries: [entry('好了，继续')], hasNewer: false, gap: false };
+  const refetch = async () => page;
+  f.paseo.agents.ref = ((id: string) => ({ id, timeline: { refetch } })) as unknown as Paseo['agents']['ref'];
+  const resume = (since = now - 100) => f.tasks.canResume('one', f.binding, since);
+  assert.equal(await f.tasks.canResume('two', f.binding, now - 100), false);
+  assert.equal(await f.tasks.canResume('one', undefined, now - 100), false);
+  assert.equal(await resume(now - 10), false);
+  assert.equal(await resume(now), false);
+  for (const phrase of ['好了，继续', '好了, 你继续', '继续操作浏览器。', '请接管浏览器', 'resume browser', 'Done, continue!']) {
+    page.entries = [entry(phrase), entry('tool activity', 'tool_call')];
+    assert.equal(await resume(), true, phrase);
+  }
+  for (const phrase of ['继续', '不要继续操作浏览器', '好了，继续？', '他说“好了，继续”', '好了，继续写报告', 'resume browser?']) {
+    page.entries = [entry('好了，继续'), entry(phrase)];
+    assert.equal(await resume(), false, phrase);
+  }
+  page.entries = [entry('好了，继续', 'assistant_message')];
+  assert.equal(await resume(), false);
+  page.entries = [entry('好了，继续')];
+  page.hasNewer = true;
+  assert.equal(await resume(), false);
+  page.hasNewer = false;
+  page.gap = true;
+  assert.equal(await resume(), false);
+  page.gap = false;
+  const pending = resume();
+  f.tasks.unbind('parent');
+  assert.equal(await pending, false);
+  assert.equal(await resume(), false);
+});
+
+test('unavailable timeline keeps user control', async () => {
+  const f = fixture();
+  assert.equal(await f.tasks.canResume('one', f.binding, Date.now() - 500), false);
+});

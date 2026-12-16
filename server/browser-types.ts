@@ -10,6 +10,7 @@ export interface BrowserDialog {type(): 'alert'|'confirm'|'prompt'|'beforeunload
 export interface BrowserDownload {suggestedFilename():string;saveAs(filePath:string):Promise<void>;cancel?():Promise<void>;path?():Promise<string|null>}
 export interface BrowserCDPSession { on?(event:string,listener:(value:any)=>void):unknown; send<T=any>(method:string,params?:Record<string,unknown>):Promise<T>; detach():Promise<void> }
 export interface BrowserPage {
+  frames(): Array<{ evaluate<R>(expression:string):Promise<R> }>;
   on(event:'close',listener:()=>void):unknown;
   on(event:'dialog',listener:(dialog:BrowserDialog)=>void):unknown;
   on(event:'dialogclosed',listener:(dialog:BrowserDialog)=>void):unknown;

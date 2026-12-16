@@ -285,7 +285,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   const controllerRef = useRef<{ canControl: boolean; canType: boolean; canAutoTakeover: boolean; scale: number }>({ canControl: false, canType: false, canAutoTakeover: false, scale: 1 });
   const streamActiveRef = useRef(false);
   const streamLastFrameAtRef = useRef(0);
-  const autoTakeoverInFlight = useRef(false);
+  const pendingScroll = useRef<{ documentScope: string; deltaX: number; deltaY: number } | null>(null);
   const autoWakeAttemptedRef = useRef(false);
   const manualStoppedRef = useRef(false);
   const appActiveRef = useRef(appActive);
@@ -346,6 +346,7 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     if (!frameInScope(frameRef.current, value)) clearFrame();
     const previousTab = sessionRef.current?.tabs.find((tab) => tab.active)?.id;
     sessionRef.current = value;
+    if (value.mode === 'agent') setInputOpen(false);
     setSession(value);
     if (value.url !== previousUrl || value.tabs.find((tab) => tab.active)?.id !== previousTab || value.status === 'recovering') {
       setReading(null);
@@ -422,13 +423,18 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
           autoWakeAttemptedRef.current = true;
           void startBrowserRef.current();
         }
-        if (!paused && (value.status === 'running' || value.status === 'recovering')) void refreshRef.current();
+        // A matching live stream already supplied this picture. Still recover a missing frame after a control change.
+        if (!paused && (value.status === 'running' || value.status === 'recovering') && (!streamActiveRef.current || !frameMatchesSession(frameRef.current, value))) void refreshRef.current();
       } catch (failure) { if (!cancelled && alive.current) { clearFrame(); frameCache.clearHost(host.id); setError(errorMessage(failure)); } }
       if (!cancelled) timer = setTimeout(sync, sessionRef.current?.status === 'starting' || sessionRef.current?.dialog ? 1000 : 3000);
     };
     void sync();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [workspaceId, appActive, paused, stateMutation.mutateAsync, updateSession, clearFrame, host.id]);
+
+  const autoReturnAt = session?.mode === 'manual' && session.status === 'running' ? session.autoReturnAt : null;
+  // An idle page may not push a new frame when its controller changes. Read back once without changing control locally.
+  const confirmReturn = useCallback(() => { if (!paused) void refreshRef.current(true); }, [paused]);
 
   // Real-time CDP Page.startScreencast push stream; falls back automatically to polling when unavailable.
   const streamLimits = frameLimits(stageSize, PixelRatio.get());
@@ -708,6 +714,18 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     }
     queueLive(event, target, done);
   }, [queueLive, reportLoss]);
+  // A hold leaves the page and input scope intact. Do not run it through perform(), which blurs fields while busy.
+  const holdManual = useCallback((deadline: number) => {
+    void serialize(() => act({ workspaceId, action: { kind: 'hold', autoReturnAt: deadline } })).then(updateSession, (failure) => {
+      if (alive.current) { setError(errorMessage(failure)); void refreshRef.current(true); }
+    });
+  }, [serialize, act, workspaceId, updateSession]);
+  // These interactions can precede the first input batch by several seconds. Renew if a pending scroll changed the deadline.
+  const editing = inputOpen || composing !== null;
+  useEffect(() => {
+    if (autoReturnAt && (editing || addressFocused.current)) holdManual(autoReturnAt);
+  }, [autoReturnAt, editing, holdManual]);
+
   // A composition starts on the picture on screen and its text may only ever go to that page context.
   const onComposing = useCallback((value: string | null) => {
     if (value !== null && !composingRef.current) compositionTarget.current = displayedRef.current ? { ...displayedRef.current } : null;
@@ -728,6 +746,12 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     const scale = controllerRef.current.scale, clamp = (value: number) => Math.round(Math.max(-3000, Math.min(3000, value * scale)));
     const deltaX = clamp(displayX), deltaY = clamp(displayY);
     if (Math.abs(deltaX) + Math.abs(deltaY) < 1) return;
+    const pending = pendingScroll.current;
+    if (pending && pending.documentScope === (eventTarget ?? displayedRef.current)?.documentScope) {
+      pending.deltaX = Math.max(-3000, Math.min(3000, pending.deltaX + deltaX));
+      pending.deltaY = Math.max(-3000, Math.min(3000, pending.deltaY + deltaY));
+      return;
+    }
     if (controllerRef.current.canControl) {
       enqueueLive({ kind: 'scroll', deltaX, deltaY }, undefined, eventTarget ?? displayedRef.current);
       return;
@@ -821,14 +845,22 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
   }, [keyboardOn, frameNode, enqueueLive]);
 
   function autoTakeover(then: AutoTakeoverAction, target: BrowserTarget | null) {
-    if (autoTakeoverInFlight.current || actionBusyRef.current || !alive.current) return;
+    if (actionBusyRef.current || !alive.current) return;
     const effectiveTarget = target ?? displayedRef.current;
     if (!effectiveTarget) return;
-    autoTakeoverInFlight.current = true;
+    // Preserve the rest of a wheel gesture while its first event takes control, only on the same document.
+    if (then.kind === 'scroll' && effectiveTarget.documentScope) {
+      pendingScroll.current = { documentScope: effectiveTarget.documentScope, deltaX: 0, deltaY: 0 };
+    }
     void perform({ kind: 'takeover', then }, t("browserUi.takingManualControl"), effectiveTarget).then((done) => {
-      if (done && alive.current) toast.show(t("browserUi.switchedToManual"));
-    }).finally(() => {
-      autoTakeoverInFlight.current = false;
+      const pending = pendingScroll.current, current = sessionRef.current;
+      pendingScroll.current = null;
+      if (!done || !alive.current || current?.mode !== 'manual') return;
+      if (!current.autoReturnAt) toast.show(t("browserUi.switchedToManual"));
+      if (pending && (pending.deltaX || pending.deltaY) && pending.documentScope === current.documentScope &&
+          current.activeTabId === effectiveTarget.tabId && current.inputScope && !current.dialog) {
+        queueLive({ kind: 'scroll', deltaX: pending.deltaX, deltaY: pending.deltaY }, { ...effectiveTarget, inputScope: current.inputScope });
+      }
     });
   }
   autoTakeoverRef.current = autoTakeover;
@@ -914,7 +946,11 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     const matched = await perform({ kind: 'viewport', width: Math.max(320, Math.min(2560, Math.floor(stageSize.width))), height: Math.max(320, Math.min(1600, Math.floor(stageSize.height))) }, t("browserUi.matchingTheWindow"));
 
   };
-  const setMode = (mode: 'agent' | 'manual') => { if (mode === 'agent') setInputOpen(false); void perform({ kind: 'mode', mode }, mode === 'manual' ? t("browserUi.switchingToManualControl") : t("browserUi.handingOverToTheAgent")); };
+  const setMode = (mode: 'agent' | 'manual') => {
+    if (mode === 'manual' && autoReturnAt) { holdManual(autoReturnAt); return; }
+    if (mode === 'agent') setInputOpen(false);
+    void perform({ kind: 'mode', mode }, mode === 'manual' ? t("browserUi.switchingToManualControl") : t("browserUi.handingOverToTheAgent"));
+  };
   const activeTab = session?.tabs.find((tab) => tab.active);
   const agentTabId = currentAgentActivity(session)?.tabId;
   const glyph = selectedAgentTab ? tabGlyph(selectedAgentTab.state, selectedAgentTab.mode) : null;
@@ -961,13 +997,13 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
     menu.push({ key: 'stop', label: t("browserUi.closeBrowser"), icon: 'Power', tone: 'danger', disabled: !manual, onPress: () => setSheet('stop') });
   }
 
-  const modeSwitch = hasBrowser ? <ModeSwitch theme={theme} compact={compactChrome} mode={session.mode} disabled={!running || !!busy} onChange={setMode} /> : null;
+  const modeSwitch = hasBrowser ? <ModeSwitch theme={theme} compact={compactChrome} mode={session.mode} autoReturnAt={autoReturnAt} onExpire={confirmReturn} disabled={!running || !!busy} onChange={setMode} /> : null;
   const size = compactChrome ? 'md' : 'sm';
   // From Agent mode these stay usable: they open the takeover sheet first.
   const navigable = !!running && !busy && (session?.mode === 'agent' || !session?.agentBusy);
   const back = <IconButton theme={theme} icon="ArrowLeft" label={t("browserUi.back")} size={size} disabled={!navigable} testID="live-browser-back" onPress={() => navigateOrTakeOver({ kind: 'back' }, t("browserUi.goingBack"))} />;
   const reload = <IconButton theme={theme} icon="RotateCw" label={t("browserUi.reloadPage")} size={size} disabled={!navigable} testID="live-browser-reload" onPress={() => navigateOrTakeOver({ kind: 'reload' }, t("browserUi.reloading"))} />;
-  const addressField = <AddressField theme={theme} value={address} onChangeText={(value) => { addressDraft.current = editDraft(addressDraft.current, value, displayedRef.current); setAddress(value); }} onSubmit={navigate} editable={navigable} busy={!!busy} compact={compactChrome} onFocusChange={(focused) => { addressFocused.current = focused; if (!focused && !addressDraft.current.dirty && sessionRef.current) setAddress(sessionRef.current.url); }} />;
+  const addressField = <AddressField theme={theme} value={address} onChangeText={(value) => { addressDraft.current = editDraft(addressDraft.current, value, displayedRef.current); setAddress(value); }} onSubmit={navigate} editable={navigable} busy={!!busy} compact={compactChrome} onFocusChange={(focused) => { addressFocused.current = focused; if (focused && autoReturnAt) holdManual(autoReturnAt); if (!focused && !addressDraft.current.dirty && sessionRef.current) setAddress(sessionRef.current.url); }} />;
   const tabsButton = hasBrowser ? <TabCountButton theme={theme} size={size} count={session.tabs.length} onPress={() => setSheet('tabs')} /> : null;
   const keyboardButton = hasBrowser && session.mode === 'manual' ? <IconButton theme={theme} icon="Keyboard" label={t("browserUi.pageKeyboardInput")} size={size} active={inputOpen} disabled={!canControl} testID="live-browser-keyboard" onPress={() => setInputOpen((open) => !open)} /> : null;
   const moreButton = <IconButton theme={theme} icon="Ellipsis" label={t("browserUi.moreActions")} size={size} testID="live-browser-menu" onPress={() => setSheet('menu')} />;
@@ -997,17 +1033,18 @@ function BrowserScreen({ theme, host, layout, navigation, workspaceId, workspace
       action={{ label: busy || t("browserUi.startBrowser"), icon: busy ? undefined : 'Play', primary: true, busy: !!busy, disabled: !!busy || stateMutation.isPending, testID: 'live-browser-start', onPress: () => { void startBrowser(); } }} />;
   }
 
+  const markOnly = !!autoReturnAt && stageSize.width < 370;
   const identity = <Pressable testID="live-browser-workspace-picker" accessibilityRole="button" accessibilityLabel={t("browserUi.allBrowsersCurrently", { value1: selectedAgentTab?.accessibilityLabel || workspaceTitle })} onPress={onOpenOverview} hitSlop={{ top: 4, bottom: 4 }}
     style={(state) => ({ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 40, paddingRight: space.xs, borderRadius: radius.md, opacity: state.pressed ? 0.7 : 1 })}>
     <Icon name="ChevronLeft" size={18} color={colors.foregroundMuted} />
     <ProjectMark theme={theme} name={projectIdentity} size={22} />
-    <View style={{ flex: 1, minWidth: 0 }}>
+    {!markOnly ? <View style={{ flex: 1, minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs + 2 }}>
         <Text testID="live-browser-identity-workspace" numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: fontSize.body, fontWeight: '500' }}>{selectedAgentTab?.title || t("browserUi.manualBrowsing")}</Text>
         {glyph ? <StateGlyph theme={theme} look={glyph} size={14} /> : null}
       </View>
       <MetaLine theme={theme} parts={[workspace.projectTitle || workspaceTitle, session && hasBrowser ? pageHost(session.url) : workspaceTitle]} />
-    </View>
+    </View> : null}
   </Pressable>;
 
   return <KeyboardAvoidingView testID="live-browser-screen" behavior={layout.platform === 'ios' ? 'padding' : undefined} style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: colors.surface0 }}>

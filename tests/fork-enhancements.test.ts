@@ -158,7 +158,8 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
     return {
       run: async (prompt: string) => {
         const catalog = await worker.request('tools/list');
-        assert(!catalog.tools.some((tool: {name:string}) => tool.name === 'browser_task'));
+        assert(!catalog.tools.some((tool: {name:string}) => ['browser_task', 'browser_resume'].includes(tool.name)));
+        assert.equal((await worker.request('tools/call', { name: 'browser_resume' })).isError, true);
         const recursive = await worker.request('tools/call', { name: 'browser_task', arguments: { task: 'nested' } });
         assert.equal(recursive.isError, true);
         if (prompt === 'verify') {
@@ -176,14 +177,29 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
           { tool: 'browser_evaluate', arguments: { function: '() => { document.title="must not run"; }' } },
         ] } });
         onBatch();
-        await batchResult;
+        const stopped = await batchResult;
+        if (prompt === 'temporary') {
+          const report = JSON.parse(stopped.content[0].text);
+          assert.equal(report.interrupted, true);
+          assert.equal(report.completedSteps, 1);
+          assert.equal(report.nextStepIndex, 1);
+          const stale = await worker.request('tools/call', { name:'browser_evaluate', arguments:{function:'() => document.title="stale"'} });
+          assert.equal(stale.isError,true);
+          const fresh = await worker.request('tools/call', { name:'browser_snapshot', arguments:{} });
+          assert(!fresh.isError);
+          assert.equal((await manager.state(workspace)).title,'first step');
+          const next = await worker.request('tools/call', { name:'browser_evaluate', arguments:{function:'() => document.title="reviewed"'} });
+          assert(!next.isError);
+          return { status:'idle', lastMessage:'continued' };
+        }
         return { status: 'idle', lastMessage: 'unexpected completion' };
       },
       archive: async () => { archived++; },
     };
   };
+  const entries: unknown[] = [];
   const paseo = {
-    agents: { ref: (id: string) => ({ id }) },
+    agents: { ref: (id: string) => ({ id, timeline: { refetch: async () => ({ agentId: id, entries }) } }) },
     workspaces: { ref: () => ({ agents: { create } }) },
     config: { get: async () => ({ config: { agentProfiles: [{ id: 'browser', provider: 'codex', model: 'test' }] } }) },
   } as unknown as Paseo;
@@ -198,8 +214,11 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
     await bridge.request('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
     bridge.notify('notifications/initialized');
     const catalog = await bridge.request('tools/list');
-    assert.equal(catalog.tools.filter((tool: {name:string}) => tool.name === 'browser_task').length, bridge === parent ? 1 : 0);
+    for (const name of ['browser_task', 'browser_resume']) {
+      assert.equal(catalog.tools.filter((tool: {name:string}) => tool.name === name).length, bridge === parent ? 1 : 0);
+    }
   }
+  assert.equal((await parent.request('tools/call', { name: 'browser_resume' })).isError, true);
   assert.equal((await manager.state(workspace)).status, 'idle');
   const run = (task: string) => parent.request('tools/call', { name: 'browser_task', arguments: { task } });
   const verified = await run('verify');
@@ -209,7 +228,7 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
   assert.equal(Buffer.from(verified.content[1].data, 'base64').subarray(0,3).toString('hex'), 'ffd8ff');
   assert.equal((await manager.state(workspace)).title, 'shared result');
   assert.equal(archived, 1);
-  for (const cause of ['cancel', 'manual']) {
+  for (const cause of ['cancel', 'manual', 'temporary']) {
     const started = new Promise<void>(resolve => { onBatch = resolve; });
     const id = parent.nextId;
     const pending = run(cause);
@@ -218,6 +237,15 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
     while ((await manager.state(workspace)).title !== 'first step' && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal((await manager.state(workspace)).title, 'first step');
     assert.equal((await other.request('tools/call', { name: 'browser_tabs', arguments: { action: 'new' } })).isError, true);
+    if (cause === 'temporary') {
+      const frame = (await manager.frame(workspace,null)).frame!;
+      const taken = await manager.action(workspace,{kind:'takeover',then:{kind:'scroll',deltaX:0,deltaY:80}},frame);
+      assert(taken.autoReturnAt);
+      const result = await pending;
+      assert.equal(result.content[0].text,'continued');
+      assert.equal((await manager.state(workspace)).title,'reviewed');
+      continue;
+    }
     if (cause === 'cancel') parent.notify('notifications/cancelled', { requestId: id });
     else await manager.action(workspace, { kind: 'mode', mode: 'manual' });
     assert.equal((await pending).isError, true);
@@ -226,12 +254,22 @@ test('browser_task uses a separate bridge and the same tab, returns real inline 
     if (cause === 'manual') {
       assert.equal((await run('blocked')).isError, true);
       assert.equal((await manager.state(workspace)).mode, 'manual');
-      await manager.action(workspace, { kind: 'mode', mode: 'agent' });
+      const resume = (bridge = parent) => bridge.request('tools/call', { name: 'browser_resume' });
+      assert.equal((await resume()).isError, true);
+      entries.push({ item: { type: 'user_message', text: '好了，继续' }, timestamp: new Date().toISOString() });
+      assert.equal((await resume(other)).isError, true);
+      assert.equal((await parent.request('tools/call', { name: 'browser_resume', arguments: { force: true } })).isError, true);
+      assert.equal((await manager.state(workspace)).mode, 'manual');
+      const resumed = await resume();
+      assert(!resumed.isError, JSON.stringify(resumed));
+      assert.equal((await manager.state(workspace)).mode, 'agent');
+      const snapshot = await parent.request('tools/call', {name:'browser_snapshot', arguments:{}});
+      assert(!snapshot.isError, JSON.stringify(snapshot).slice(0, 300));
     }
     assert.equal((await parent.request('tools/call', {name:'browser_evaluate', arguments:{function:'() => { document.title="ready"; }'}})).isError, undefined);
   }
-  assert.equal(launched, 3);
-  assert.equal(archived, 3);
+  assert.equal(launched, 4);
+  assert.equal(archived, 4);
 });
 
 test('browser_task wait, resume and cancel keep a single launch and reject stale handles', { timeout: 20000 }, async t => {

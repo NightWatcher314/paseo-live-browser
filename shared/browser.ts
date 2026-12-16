@@ -17,7 +17,7 @@ export const healthSchema = z.object({state:z.enum(['unknown','login_required','
 export const activitySchema = z.object({id:z.string(),source:z.enum(['agent','manual']),action:z.string(),actionId:z.string().optional(),status:z.enum(['running','completed','failed']),tabId:z.string().nullable(),pageTitle:z.string(),pageUrl:z.string(),startedAt:z.number(),endedAt:z.number().nullable()});
 export const sessionSchema = z.object({
   workspaceId:workspaceIdSchema, status:z.enum(['idle','starting','running','recovering','error']),
-  title:z.string(), url:z.string(), mode:modeSchema,
+  title:z.string(), url:z.string(), mode:modeSchema, autoReturnAt:z.number().nullable().optional(),
   width:z.number(), height:z.number(), tabs:z.array(tabSchema),
   agentId:z.string().nullable(), error:z.string().nullable(), agentBusy:z.boolean(),
   settings:browserSettingsSchema.optional(),runtime:runtimeSchema.optional(),health:healthSchema.nullable().optional(),
@@ -60,6 +60,7 @@ export const actionSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('text'),text:z.string().max(10000)}),
   z.object({kind:z.literal('key'),key:z.enum(['Enter','Tab','Escape','Backspace','Control+A','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'])}),
   z.object({kind:z.literal('mode'),mode:modeSchema}),
+  z.object({kind:z.literal('hold'),autoReturnAt:z.number().int().positive()}),
   z.object({kind:z.literal('viewport'),width:z.number().int().min(320).max(2560),height:z.number().int().min(320).max(1600)}),
   // Quiet panel auto-fit: only resizes custom-viewport desktop browsers when no Agent step is running.
   z.object({kind:z.literal('fitStage'),width:z.number().int().min(320).max(2560),height:z.number().int().min(240).max(1600)}),

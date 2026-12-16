@@ -32,6 +32,12 @@ const navigation = { openAgent: input => globalThis.__navigation.push({ kind: "a
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 const props = { theme, host: { id: "fixture-host", label: lang === "zh-CN" ? "测试主机" : "Test host" }, layout: { compact, platform: "web" }, navigation };
 
+// A connected, idle screencast with no new image. Metadata polling should only request missing pictures.
+if (params.get("scenario") === "stream") props.subscribeFrameStream = (_input, onEvent) => {
+  onEvent({ frame: null });
+  return () => {};
+};
+
 /** Host chrome stand-in: the surface title bar the real app draws above every plugin surface. */
 function HostTitle() {
   if (params.get("host") === "0") return null;

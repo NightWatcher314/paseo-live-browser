@@ -13,6 +13,7 @@ import type { BrowserConnection as Browser, BrowserContext, BrowserCookie, Brows
 import { browserSettingsSchema, readPageInputSchema, type BrowserAction, type BrowserFrameQuality, type BrowserFrameResult, type BrowserSession, type BrowserSettings, type BrowserHealth, type BrowserReading, type BrowserReadInput, type BrowserActivity, type BrowserTarget, type BrowserDialog, type BrowserDevicePreset, type BrowserOrphan, type BrowserInputEvent, type BrowserInputRequest, type BrowserInputResult } from '../shared/browser';
 import { DEFAULT_RUNTIME_SETTINGS, resolveHomeUrl, type BrowserEngine, type ProfileMode } from '../shared/fork-settings';
 import { bridgeScript, bridgeMessages } from './bridge-source';
+import { needsManualControl, temporaryHandoff, type Handoff } from './handoff';
 import { BrowserTasks } from './browser-task';
 import { maintainArtifacts } from './artifacts';
 import { readPageContent } from './reading';
@@ -38,7 +39,7 @@ type PlaywrightRuntime={chromium:{connectOverCDP(endpoint:string,options?:{timeo
  * expiresAt: revoked when not renewed in time. operation: an Agent tab change in progress; the lease outlives it.
  * sensitive: a read that can carry what the user types or sends while in control (see MANUAL_REFUSED_READS).
  */
-type Lease={id:string;owner:string;pid:number;write:boolean;sensitive:boolean;interrupted?:boolean;targetId:string|null;epoch:number;activityId:string;activityTargetId:string|null;expiresAt:number;operation?:Promise<void>};
+type Lease={id:string;owner:string;pid:number;write:boolean;sensitive:boolean;interrupted?:boolean;batch?:AbortController;targetId:string|null;epoch:number;activityId:string;activityTargetId:string|null;expiresAt:number;operation?:Promise<void>};
 /** The Chromium that is running: whether its sandbox is on, and why not. */
 type SandboxState={enabled:boolean;mode:SandboxMode;fallbackReason?:string};
 type SavedTab={url:string;demo:boolean;pinned:boolean;active:boolean};
@@ -67,6 +68,7 @@ type ProfileRuntime={
  pendingOwner:string|null;newPageTail:Promise<void>;claimedInitialPage:boolean;dialogWatch?:DialogWatch;
 };
 type LiveSession={
+ handoff?:Handoff;manualSince?:number;workerNeedsReview?:boolean;
  workspaceId:string;status:BrowserSession['status'];mode:BrowserSession['mode'];width:number;height:number;agentId:string|null;error:string|null;
  runtime?:ProfileRuntime;isolatedContext?:BrowserContext;scopedContext?:BrowserContext;pageEmitter:EventEmitter;mcpHost?:InProcessMcpHost;
  browser?:Browser;context?:BrowserContext;child?:ChildProcess;cdpEndpoint?:string;
@@ -488,6 +490,18 @@ export class BrowserManager{
    if(session.status!=='running'||session.stopping){reply(409,{error:t('serverError.notReady')});return;}
    if(!input.owner||typeof input.owner!=='string'||!Number.isInteger(input.pid)||input.pid!<=0){reply(400,{error:t('serverError.invalidOwner')});return;}
    this.purgeLeases(session);this.touch(session);const route=request.url;
+   if(route==='/mcp/call'&&input.name==='browser_resume'){
+    const since=session.manualSince;
+    const available=()=>session.mode==='manual'&&session.manualSince===since&&!session.dialog&&!session.manualOps&&
+      !session.stopping&&session.status==='running'&&!this.agentBusy(session);
+    if(input.workerId||!input.taskParent||!since||!available()||
+       !await this.tasks.canResume(session.workspaceId,input.taskParent,since)||!available()){
+     throw new Error(t('serverError.resumeDenied'));
+    }
+    this.changeMode(session,'agent');
+    await this.persist(session);
+    reply(200,{content:[{type:'text',text:t('serverError.reviewAfterHandoff')}]});return;
+   }
    if(route==='/mcp/call'&&input.name==='browser_task'){
     if(input.workerId||!input.taskParent)throw new Error(t('task.unavailable'));
     if(session.mode!=='agent')throw new Error(t('task.manual'));
@@ -496,6 +510,7 @@ export class BrowserManager{
     response.once('close',()=>{if(!response.writableFinished)call.abort();});
     if(response.destroyed)return;
     this.notifyAgentActivity(session);
+    if(!this.tasks.busy(session.workspaceId))session.workerNeedsReview=false;
     reply(200,await this.tasks.run(session.workspaceId,input.taskParent,input.arguments,call.signal));
     return;
    }
@@ -504,7 +519,19 @@ export class BrowserManager{
    }
    if(route==='/mcp/call'){
     if(input.workerId&&input.name==='browser_profile'&&!['current','list'].includes(String(input.arguments?.action??'list')))throw new Error(t('task.unavailable'));
+    // Wait outside the action lease. Never send a write planned against the pre-takeover page.
+    const handoff=session.handoff;
+    if(handoff){
+     await withTimeout(handoff.finished,15_000,()=>undefined);
+     if(response.destroyed)return;
+     if(session.mode!=='agent'||session.stopping||session.status!=='running')throw new Error(t('serverError.manualWrite'));
+     if(!this.tasks.permits(session.workspaceId,input.workerId))throw new Error(t('task.cancelled'));
+    }
+    const observe=['browser_snapshot','browser_find','browser_read_page','browser_take_screenshot'].includes(input.name??'');
+    if(!observe&&(handoff||(input.workerId&&session.workerNeedsReview)))throw new Error(t('serverError.reviewAfterHandoff'));
+    const reviewed=session.inputEpoch;
     const result=await this.handleInProcessMcpCall(session,input);
+    if(input.workerId&&observe&&!result.isError&&session.mode==='agent'&&session.inputEpoch===reviewed)session.workerNeedsReview=false;
     if(input.workerId)this.tasks.observe(session.workspaceId,input.workerId,input.name??'',result);
     reply(200,result);return;
    }
@@ -701,6 +728,7 @@ export class BrowserManager{
     if(session.mode!=='agent')return failOut(t('serverError.manualWrite'));
     if(this.agentBusy(session)||session.manualOps>0)return failOut(t('serverError.otherOperation'));
     const lease:Lease={id:randomUUID(),owner,pid,write:true,sensitive:false,targetId:session.activeId,epoch:session.epoch,activityId:'',activityTargetId:session.activeId,expiresAt:this.now()+this.budgets.leaseTtlMs};
+    lease.batch=new AbortController();
     lease.activityId=session.activity.start('agent','browser_batch',this.activityPage(session,session.activeId));
     this.endInputStream(session);
     session.leases.set(lease.id,lease);
@@ -729,8 +757,8 @@ export class BrowserManager{
       const {forwarded:stepArgs,snapshotOpts}=tool==='browser_snapshot'?extractSnapshotFilter(forwarded):{forwarded,snapshotOpts:null};
       const raw=await host.callTool(tool,stepArgs,this.budgets.mcpCallMs);
       return snapshotOpts&&!raw.isError?applySnapshotFilter(raw,snapshotOpts):raw;
-     });
-     this.checkBatchLease(session,lease,input.workerId);
+     },lease.batch.signal);
+     if(!lease.batch.signal.aborted)this.checkBatchLease(session,lease,input.workerId);
      failedAny=result.isError===true;
      return result;
     }finally{
@@ -1721,12 +1749,12 @@ export class BrowserManager{
  }
  setAgentAvailability(workspaceId:string,availability:BrowserSession['agentAvailability']):void{this.session(workspaceId).agentAvailability=availability;}
  private viewerCount(session:LiveSession):number{for(const [id,seen]of session.viewers)if(this.now()-seen>15000)session.viewers.delete(id);return session.viewers.size;}
- async state(workspaceId:string):Promise<BrowserSession>{
+ async state(workspaceId:string,cached=false):Promise<BrowserSession>{
   const session=this.session(workspaceId);await this.load(session);await this.syncPages(session);const active=this.activePage(session);
   // Titles and the viewport are read in parallel, each with its own time limit, so a page stuck in a script cannot hold up polling.
-  const [tabs,size]=await Promise.all([Promise.all([...session.pages.entries()].filter(([,page])=>!page.isClosed()).map(async([id,page])=>{const title=await this.pageTitle(session,id,page),saved=session.pageState.get(id);if(saved)saved.title=title;return {id,title,url:withoutCredentials(page.url()),active:id===session.activeId,pinned:saved?.pinned??false};})),active&&!session.dialog?this.viewport(active,session):null]);
+  const [tabs,size]=await Promise.all([Promise.all([...session.pages.entries()].filter(([,page])=>!page.isClosed()).map(async([id,page])=>{const saved=session.pageState.get(id),title=cached?saved?.title??'':await this.pageTitle(session,id,page);if(saved)saved.title=title;return {id,title,url:withoutCredentials(page.url()),active:id===session.activeId,pinned:saved?.pinned??false};})),active&&!cached&&!session.dialog?this.viewport(active,session):null]);
   const selected=tabs.find(tab=>tab.active);if(size){session.width=size.width;session.height=size.height;}
-  return {workspaceId,status:session.status,hibernated:this.isHibernated(session),title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,profileName:this.effectiveProfileName(session),forkedFrom:session.forkedFrom,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
+  return {workspaceId,status:session.status,hibernated:this.isHibernated(session),title:selected?.title??t('serverText.browserName'),url:selected?.url??'',mode:session.mode,autoReturnAt:session.handoff?.deadline??null,activeTabId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session),documentScope:this.documentScope(session),inputSeqFloor:session.inputSeqFloor,devicePreset:session.devicePreset,viewerCount:this.viewerCount(session),dialog:session.dialog,agentAvailability:session.agentAvailability,profileName:this.effectiveProfileName(session),forkedFrom:session.forkedFrom,width:session.width,height:session.height,tabs,agentId:session.agentId,error:session.error,agentBusy:this.agentBusy(session),settings:{...session.settings},runtime:{recoveryCount:session.recoveryCount,lastRecoveredAt:session.lastRecoveredAt,lastFailure:session.lastFailure,artifactBytes:session.artifactBytes,artifactCount:session.artifactCount,cleanedArtifacts:session.cleanedArtifacts,uptimeSeconds:session.uptimeStart?Math.max(0,Math.floor((Date.now()-session.uptimeStart)/1000)):0},health:session.health,activity:session.activity.snapshot()};
  }
  async frame(workspaceId:string,after?:string|null,quality:BrowserFrameQuality='balanced',options:FrameLimits&{sessionRevision?:string;viewerId?:string}={}):Promise<BrowserFrameResult>{
   const session=this.session(workspaceId);if(options.viewerId){session.viewers.set(options.viewerId,this.now());if(session.status==='running')this.touch(session);if(session.viewers.size>200)this.viewerCount(session);if(session.viewers.size>200)session.viewers.delete(session.viewers.keys().next().value!);}if(session.resizing)await session.resizing.catch(()=>{});await this.syncPages(session);const page=this.activePage(session);if(session.status!=='running'||!page||session.dialog)return this.frameResult(workspaceId,null,options.sessionRevision);this.touch(session);await this.refreshDocumentRevision(session,page);
@@ -1882,7 +1910,19 @@ export class BrowserManager{
    }finally{syncing=false;}
   };
 
-  const wake=()=>{void syncAttachment();};
+  // Static pages may never paint again. Push control changes without probing titles or capturing a screenshot.
+  let controlKey='';
+  const wake=()=>{
+   void syncAttachment();
+   const key=session.mode+':'+(session.handoff?.deadline??'');
+   if(key===controlKey||closed||signal.aborted)return;
+   controlKey=key;
+   void this.state(workspaceId,true).then(current=>{
+    if(closed||signal.aborted||controlKey!==key)return;
+    knownRevision=sessionRevision(current);
+    return push({session:current,sessionRevision:knownRevision,frame:null});
+   }).catch(()=>{});
+  };
   let wakers=this.screencastWakers.get(workspaceId);
   if(!wakers){wakers=new Set();this.screencastWakers.set(workspaceId,wakers);}
   wakers.add(wake);
@@ -1898,6 +1938,11 @@ export class BrowserManager{
  private manualContext(session:LiveSession){return {activeId:session.activeId,viewRevision:session.viewRevision,inputScope:this.inputScope(session)};}
  async action(workspaceId:string,action:BrowserAction,target?:BrowserTarget):Promise<BrowserSession>{
   if(action.kind==='takeover')return this.takeover(workspaceId,action,target);
+  if(action.kind==='hold'){
+   const session=this.session(workspaceId);
+   if(session.mode==='manual'&&session.handoff?.deadline===action.autoReturnAt)this.holdManual(session);
+   return this.state(workspaceId);
+  }
   // The panel's port entry is resolved to an address by the plugin entry (index.server.ts); a bare port opens nothing here.
   if(action.kind==='openPort')throw new Error(t('serverError.portNotListed',{port:action.port}));
   const session=this.session(workspaceId);await this.load(session);if(action.kind!=='stop')this.touch(session);
@@ -1927,7 +1972,8 @@ export class BrowserManager{
   const session=this.session(workspaceId);await this.load(session);this.touch(session);
   // dispatching: an event is with the page right now; a dialog that opens then holds that event (pending), not the rest.
   let applied=0,dispatching=false;
-  const reply=async(status:BrowserInputResult['status'],continuation:string|null=null,pending=false):Promise<BrowserInputResult>=>({status,applied,continuation,pending,session:await this.state(workspaceId)});
+  const hoverOnly=request.events.every(event=>event.kind==='move');
+  const reply=async(status:BrowserInputResult['status'],continuation:string|null=null,pending=false):Promise<BrowserInputResult>=>({status,applied,continuation,pending,session:await this.state(workspaceId,hoverOnly)});
   const run=async():Promise<BrowserInputResult>=>{
    const previous=session.inputStream,[first]=request.events,last=session.inputSeqs.get(request.viewerId);
    // Each viewer's batches only move forward, even after another viewer typed in between. A viewer no longer remembered must
@@ -1941,12 +1987,13 @@ export class BrowserManager{
    await this.refreshDocumentRevision(session,page);
    if(first.kind==='click'?request.target.viewRevision!==session.viewRevision:!request.target.inputScope||request.target.inputScope!==this.inputScope(session))return reply('stale');
    // The previous viewer's queued input was made for a page this viewer is now changing.
-   if(previous&&previous.viewerId!==request.viewerId)session.inputEpoch++;
-   session.inputStream={viewerId:request.viewerId,seq:request.seq};
+   if(!hoverOnly){
+    if(previous&&previous.viewerId!==request.viewerId)session.inputEpoch++;
+    session.inputStream={viewerId:request.viewerId,seq:request.seq};
+   }
    session.inputSeqs.delete(request.viewerId);session.inputSeqs.set(request.viewerId,request.seq);
    if(session.inputSeqs.size>64){const [forgotten,seq]=session.inputSeqs.entries().next().value!;session.inputSeqs.delete(forgotten);session.inputSeqFloor=Math.max(session.inputSeqFloor,seq);}
    const scope=this.inputScope(session),tabId=session.activeId!,generation=session.generation;
-   const hoverOnly=request.events.every(event=>event.kind==='move');
    const activityId=hoverOnly?null:session.activity.continue('manual',first.kind,this.activityPage(session,tabId));
    session.manualOps++;
    try{
@@ -1960,12 +2007,14 @@ export class BrowserManager{
       if(session.viewRevision!==request.target.viewRevision||session.activeId!==tabId)break;
       if(event.x<0||event.y<0||event.x>=size.width||event.y>=size.height)throw new Error(t('serverError.clickOutside'));
      }
+     if(event.kind!=='move')this.manualActivity(session,event.kind);
      dispatching=true;try{await this.dispatchInput(page,event);}finally{dispatching=false;}applied++;
     }
    }catch(error){
     if(generation===session.generation&&!session.stopping)session.error=safeFailure(error);
     if(!hoverOnly)this.invalidateView(session);if(activityId)await this.finishActivity(session,activityId,true,tabId);throw error;
    }finally{session.manualOps--;}
+   if(applied&&session.handoff&&request.events[0].kind==='click')await this.checkEditing(session,page);
    if(!hoverOnly)this.invalidateView(session);if(applied)session.error=null;if(activityId)await this.finishActivity(session,activityId,applied===0,tabId);
    const done=applied===request.events.length;
    return reply(done?'applied':'stale',done&&this.inputScope(session)===scope?scope:null);
@@ -1997,23 +2046,90 @@ export class BrowserManager{
   // The confirmation is for the page shown when the sheet opened. Another document there (or tab, or size) voids it before
   // anything changes; an Agent step on the same page does not. Older clients without documentScope need their exact context.
   const confirmed=target.documentScope?target.documentScope===this.documentScope(session):target.inputScope?target.inputScope===this.inputScope(session):target.viewRevision===session.viewRevision;
-  if(!confirmed)throw new Error(STALE_CONFIRMATION());
+  const click=action.then.kind==='click';
+  if(!confirmed||(click&&target.viewRevision!==session.viewRevision))throw new Error(STALE_CONFIRMATION());
   const place=()=>this.documentScope(session),expected=place();
-  if(session.mode!=='manual'){this.changeMode(session,'manual');await this.persist(session);}
-  const deadline=Date.now()+this.budgets.takeoverWaitMs;
+  const temporary=click||action.then.kind==='scroll';
+  const busyClick=click&&[...session.leases.values()].some(lease=>lease.write);
+  const entering=session.mode!=='manual';
+  if(entering)this.changeMode(session,'manual',temporary);
+  const handoff=session.handoff,revision=session.viewRevision;
+  try{
+   if(entering)await this.persist(session);
+   const deadline=Date.now()+this.budgets.takeoverWaitMs;
   while(this.agentBusy(session)){if(Date.now()>=deadline)throw new Error(t('serverError.takeoverBusy'));await sleep(100);}
   await this.syncPages(session);const current=this.activePage(session);if(current)await this.refreshDocumentRevision(session,current);
-  if(!current||place()!==expected)throw new Error(t('serverError.takeoverPageChanged'));
+  if(!current||place()!==expected||busyClick||(click&&revision!==session.viewRevision))throw new Error(t('serverError.takeoverPageChanged'));
   const context=this.manualContext(session);
-  return this.action(workspaceId,action.then,{tabId:context.activeId!,viewRevision:context.viewRevision,...(context.inputScope?{inputScope:context.inputScope}:{})});
+  return await this.action(workspaceId,action.then,{tabId:context.activeId!,viewRevision:context.viewRevision,...(context.inputScope?{inputScope:context.inputScope}:{})});
+  }catch(error){
+   if(handoff&&session.handoff===handoff)this.holdManual(session);
+   throw error;
+  }
  }
- private changeMode(session:LiveSession,mode:LiveSession['mode']):void{
+ private finishHandoff(session:LiveSession):void{
+  const handoff=session.handoff;
+  if(!handoff)return;
+  clearTimeout(handoff.timer);
+  session.handoff=undefined;
+  handoff.finish();
+ }
+ private holdManual(session:LiveSession):void{
+  session.manualSince=Date.now();
+  if(!session.handoff)return;
+  this.finishHandoff(session);
+  this.tasks.cancel(session.workspaceId,t('task.manual'));
+  this.wakeScreencast(session.workspaceId);
+ }
+ private async checkEditing(session:LiveSession,page:Page):Promise<void>{
+  const handoff=session.handoff;
+  if(handoff&&await needsManualControl(page)&&session.handoff===handoff)this.holdManual(session);
+ }
+ private manualActivity(session:LiveSession,kind:string):void{
+  session.manualSince=Date.now();
+  const handoff=session.handoff;
+  if(!handoff)return;
+  if((kind!=='click'&&kind!=='scroll')||session.dialog||session.health?.state==='login_required'){
+   this.holdManual(session);return;
+  }
+  clearTimeout(handoff.timer);
+  const delay=kind==='scroll'?3000:5000;
+  handoff.deadline=Date.now()+delay;
+  const timer=setTimeout(()=>{
+   const valid=()=>session.handoff===handoff&&handoff.timer===timer&&session.mode==='manual';
+   void this.serialized(session,async()=>{
+    if(!valid())return;
+    const page=this.activePage(session);
+    if(!page||session.status!=='running'||session.stopping||session.dialog||session.health?.state==='login_required'){
+     this.holdManual(session);return;
+    }
+    await this.checkEditing(session,page);
+    if(!valid())return;
+    if(page!==this.activePage(session)||session.manualOps||session.dialog){this.holdManual(session);return;}
+    this.changeMode(session,'agent');
+    await this.persist(session);
+   }).catch(error=>{if(valid())this.holdManual(session);session.error=safeFailure(error);});
+  },delay);
+  handoff.timer=timer;timer.unref?.();
+  this.wakeScreencast(session.workspaceId);
+ }
+ private changeMode(session:LiveSession,mode:LiveSession['mode'],temporary=false):void{
+  if(mode==='manual'&&!temporary)this.holdManual(session);
   if(session.mode===mode)return;
-  if(mode==='manual')this.tasks.cancel(session.workspaceId,t('task.manual'));
-  // A quick handoff back to Agent must not restart a partially executed batch.
-  if(mode==='manual')for(const lease of session.leases.values())if(lease.write)lease.interrupted=true;
-  this.endInputStream(session);
+  if(mode==='manual'){
+   session.manualSince=Date.now();
+   if(temporary){
+    session.handoff=temporaryHandoff();
+    session.workerNeedsReview=true;
+   }else this.tasks.cancel(session.workspaceId,t('task.manual'));
+   // A quick handoff must not restart a partially executed batch.
+   for(const lease of session.leases.values())if(lease.write){lease.interrupted=true;lease.batch?.abort();}
+  }else{
+   this.finishHandoff(session);
+   session.manualSince=undefined;
+  }
   session.mode=mode;
+  this.endInputStream(session);
  }
  private async performAction(workspaceId:string,action:BrowserAction,originalTarget?:string|null,target?:BrowserTarget):Promise<BrowserSession>{
   const session=this.session(workspaceId);await this.load(session);
@@ -2034,6 +2150,7 @@ export class BrowserManager{
    }
    if(action.kind==='handleDialog'){if(session.mode!=='manual')throw new Error(t('serverError.takeoverDialogFirst'));return this.handleDialog(session,action.dialogId,action.accept,action.promptText);}
    if(session.mode!=='manual')throw new Error(t('serverError.takeoverFirst'));if(this.agentBusy(session))throw new Error(t('serverError.agentFinishing'));
+   this.manualActivity(session,action.kind);
    session.manualOps++;const generation=session.generation;
    try{
    if(action.kind==='stop'){session.desiredRunning=false;await this.stopSession(session,false);return this.state(workspaceId);}
@@ -2047,8 +2164,8 @@ export class BrowserManager{
     case 'forward':session.health=null;await page!.goForward({waitUntil:'domcontentloaded'});break;
     case 'reload':session.health=null;await page!.reload({waitUntil:'domcontentloaded'});break;
     case 'home':await this.loadNewTabPage(session,page!,this.pageId(session,page!)??'');break;
-    case 'click':{const size=await this.viewport(page!,session);assertManualTarget({tabId:originalTarget!,viewRevision:executionRevision},session);if(action.x<0||action.y<0||action.x>=size.width||action.y>=size.height)throw new Error(t('serverError.clickOutside'));await page!.mouse.click(action.x,action.y);break;}
-    case 'scroll':await page!.mouse.wheel(action.deltaX,action.deltaY);break;
+    case 'click':{const size=await this.viewport(page!,session);assertManualTarget({tabId:originalTarget!,viewRevision:executionRevision},session);if(action.x<0||action.y<0||action.x>=size.width||action.y>=size.height)throw new Error(t('serverError.clickOutside'));await page!.mouse.click(action.x,action.y);await this.checkEditing(session,page!);break;}
+    case 'scroll':await page!.mouse.wheel(action.deltaX,action.deltaY);await this.checkEditing(session,page!);break;
     case 'text':await page!.keyboard.insertText(action.text);break;
     case 'key':await page!.keyboard.press(action.key);break;
     case 'viewport':
@@ -2149,6 +2266,7 @@ export class BrowserManager{
   return {name,status:'ok',detail:mode==='on'?t('diagnostics.sandboxForced'):t('diagnostics.sandboxAuto')};
  }
  private recordDialog(session:LiveSession,tabId:string,handle:PageDialog,watched=false):void{
+  if(session.mode==='manual')this.holdManual(session);
   // Playwright's own report of a tab's dialog replaces one shown from the dialog watch: a tab has one dialog open at a time.
   if(!watched)for(const [id,pending] of session.pendingDialogs)if(pending.watched&&pending.snapshot.tabId===tabId)session.pendingDialogs.delete(id);
   const snapshot:BrowserDialog={id:randomUUID(),tabId,type:handle.type(),message:handle.message().slice(0,10000),defaultValue:handle.defaultValue().slice(0,10000),openedAt:Date.now()};session.pendingDialogs.set(snapshot.id,{snapshot,handle,watched});this.advanceDialog(session);this.endInputStream(session);for(const notify of session.dialogWaiters)notify();
@@ -2185,6 +2303,7 @@ export class BrowserManager{
  async setAgentId(workspaceId:string,agentId:string|null):Promise<void>{const session=this.session(workspaceId);session.agentId=agentId;await this.atomicPrivate(path.join(path.dirname(this.metadataPath(workspaceId)),'agent.json'),JSON.stringify({agentId})+'\n');}
  async getAgentId(workspaceId:string):Promise<string|null>{const session=this.session(workspaceId);await this.load(session);return session.agentId;}
  private async stopSession(session:LiveSession,preserveDesired:boolean):Promise<void>{
+  this.finishHandoff(session);session.manualSince=undefined;
   this.tasks.cancel(session.workspaceId);
   if(session.recoveryTimer){clearTimeout(session.recoveryTimer);session.recoveryTimer=undefined;}if(session.persistTimer){clearTimeout(session.persistTimer);session.persistTimer=undefined;}
   this.rememberTabs(session);session.stopping=true;if(!preserveDesired)session.desiredRunning=false;session.activity.failRunning(true);session.leases.clear();let persistenceError:unknown;try{await this.persist(session);}catch(error){persistenceError=error;}

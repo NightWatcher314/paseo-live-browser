@@ -9,7 +9,7 @@ Live Browser 在 Paseo daemon 所在的机器上按登录配置运行无头 Chro
 - 通过 Paseo 自己的连接推送实时画面（CDP screencast，WebP 编码，回退 JPEG），带标签页、地址栏、输入栏、设备预设、阅读页面、页面诊断和操作记录。
 - 可放在工作区标签、右侧栏（Explorer）、命令中心、`/live-browser [网址]`，另有所有工作区浏览器的总览。
 - 自动挂载：交互式工作区 Agent 都会获得 `live_browser`，但只有第一次调用浏览器工具时才启动浏览器，也只有这时才打开工作区标签。浏览器已停止的旧标签在 Paseo 加载时自动关闭。
-- 在画面上点击或滚动即从 Agent 手里接管；Agent 模式下，导航会先询问，只有所确认的页面仍在时才执行。
+- 滚动后空闲 3 秒、普通点击后空闲 5 秒自动交还。点「保持手动」锁定，编辑和已识别的登录表单会保持手动。
 - Playwright MCP 之外的 Agent 工具：`browser_batch`（一次最多 30 步）、精简快照（`interactiveOnly`、`filter`）、`browser_read_page`、`browser_diagnostics`、`browser_profile`（切换、fork 或隔离登录 Profile）和 `browser_downloads`（把下载文件拷进工作区）。
 - 直接在页面上打字，包括使用输入法；发往某个页面、而该页面随后已经变化的输入会被丢弃，从不补发。网页对话框由面板或 Agent 应答。
 - 点一下就在新标签页打开工作区服务，或你的某个 Agent 开的端口；Agent 停止后仍被占用的端口显示为琥珀色。
@@ -30,7 +30,7 @@ Live Browser 在 Paseo daemon 所在的机器上按登录配置运行无头 Chro
 
 ## 浏览器 Agent
 
-为 Paseo 添加名为 `browser` 的 Agent profile 并指定模型后，工作区主 Agent 可以用 `browser_task` 委派多步检查。临时子 Agent 使用该 profile 的权限和当前工作区的浏览器，向主会话返回结果和关键截图。手动接管会停止任务。Paseo 在任务结束后归档子 Agent 并保留历史。详见[委派浏览器任务](README.zh-CN.md#委派浏览器任务)。
+为 Paseo 添加名为 `browser` 的 Agent profile 并指定模型后，工作区主 Agent 可以用 `browser_task` 委派多步检查。临时子 Agent 使用该 profile 的权限和当前工作区的浏览器，向主会话返回结果和关键截图。临时接管时任务可等待，交还后先重新查看页面。锁定手动会停止任务。Paseo 在任务结束后归档子 Agent 并保留历史。详见[委派浏览器任务](README.zh-CN.md#委派浏览器任务)。
 
 开启「自动挂载到工作区主 Agent」（默认开启）时，每个交互式工作区 Agent 打开时都会获得 `live_browser` MCP 服务器；子 Agent 只在开启「同时挂载到子 Agent」时获得。Agent 调用浏览器工具之前，bridge 自己应答 MCP 的探测和列表请求，不会启动浏览器。另外，「⋯ → 连接浏览器 Agent」会用你选择的 Agent Profile 创建一个专用 Agent 并发送一条简短的准备消息；已关闭的浏览器 Agent 会被复用。
 

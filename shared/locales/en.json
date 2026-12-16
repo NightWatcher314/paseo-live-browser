@@ -189,6 +189,9 @@
       "other": "{count} tabs"
     },
     "label99": "99+",
+    "returnToAgent": "Agent in {seconds}s",
+    "returnToAgentShort": "{seconds}s → Agent",
+    "keepManual": "Stay manual",
     "controlMode": "Control mode",
     "enter": "Enter",
     "tab": "Tab",
@@ -561,6 +564,8 @@
     "invalidDialog": "Invalid page dialog response.",
     "noDialog": "There is no page dialog waiting for a response.",
     "dialogChanged": "The page dialog has changed. Check it again.",
+    "resumeDenied": "Keep manual control until the user explicitly returns this browser in chat or selects Agent in the panel.",
+    "reviewAfterHandoff": "Control returned. Inspect the current page before continuing. Check completed actions and do not replay writes.",
     "manualWrite": "Manual takeover is active. The agent can only view the page. Wait for the user to switch to \"Agent control\".",
     "otherOperation": "Another browser operation is in progress. Try again shortly.",
     "manualStoppedWrite": "The user has taken control. Pending write operations have stopped.",
@@ -705,9 +710,9 @@
   },
   "serverAgent": {
     "name": "Browser agent",
-    "systemPrompt": "You are this workspace's shared Live Browser agent. Prefer live_browser MCP for page operations; it connects to the persistent browser on the Linux server, where the user watches and takes control of the same session through Paseo. Paseo's native browser tools connect to a separate browser. Do not switch to them unless the user explicitly asks. After visiting an unfamiliar site, use browser_diagnostics to check page and login hints; this is read-only, and an accessible page does not prove the user is logged in. Prefer browser_read_page for articles. Confirm the stable tabId and target page before acting. When the user switches to manual mode, stop all browser writes. Never bypass takeover controls through shell, direct CDP, or other tools. After an unexpected browser exit, pages and the existing profile may recover automatically. Do not replay submissions, payments, or other writes, and do not close the browser process. If a target tab has closed, confirm the target again instead of guessing another tab.",
+    "systemPrompt": "You are this workspace's shared Live Browser agent. Prefer live_browser MCP for page operations; it connects to the persistent browser on the Linux server, where the user watches and takes control of the same session through Paseo. Paseo's native browser tools connect to a separate browser. Do not switch to them unless the user explicitly asks. After visiting an unfamiliar site, use browser_diagnostics to check page and login hints; this is read-only, and an accessible page does not prove the user is logged in. Prefer browser_read_page for articles. Confirm the stable tabId and target page before acting. Stop writes during manual control. Wait for temporary control to return, then inspect the current page again. Never bypass takeover controls through shell, direct CDP, or other tools. After an unexpected browser exit, pages and the existing profile may recover automatically. Do not replay submissions, payments, or other writes, and do not close the browser process. If a target tab has closed, confirm the target again instead of guessing another tab.",
     "sharedTitle": "Shared Live Browser",
-    "introduction": "You are connected to this workspace's shared Live Browser. Use live_browser MCP tools; the user watches the same page live in Paseo's \"Live Browser\" panel. This browser runs on the Linux server and has a separate session from Paseo's native browser tools. Prefer live_browser for subsequent shared browser requests. When the user switches to \"Manual takeover\", MCP blocks your writes and reads of page structure, network requests, and console records. You can only view screenshots with browser_take_screenshot. When notified, wait for the user to restore agent mode. Never bypass this with shell, CDP, or other tools. The panel manages the browser and login state; do not close the process. For now, briefly confirm you are ready. Do not navigate, type, or click the page.",
+    "introduction": "You are connected to this workspace's shared Live Browser. Use live_browser MCP tools; the user watches the same page live in Paseo's \"Live Browser\" panel. This browser runs on the Linux server and has a separate session from Paseo's native browser tools. Prefer live_browser for subsequent shared browser requests. When the user switches to \"Manual takeover\", MCP blocks your writes and reads of page structure, network requests, and console records. You can only view screenshots with browser_take_screenshot. Wait for handoff and check the current page before continuing. Never replay writes. Never bypass this with shell, CDP, or other tools. The panel manages the browser and login state; do not close the process. For now, briefly confirm you are ready. Do not navigate, type, or click the page.",
     "responseLanguage": "Respond to the user in {language}."
   },
   "privateFiles": {

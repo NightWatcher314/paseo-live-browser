@@ -2,7 +2,7 @@ import type { BrowserAction, BrowserFrameResult, BrowserSession, BrowserTarget }
 export type InputRequest = { action: BrowserAction; target?: BrowserTarget };
 type Frame = NonNullable<BrowserFrameResult['frame']>;
 export function requiresTarget(action: BrowserAction): boolean {
-  return !['mode', 'stop', 'restart', 'settings', 'cleanup', 'handleDialog', 'fitStage'].includes(action.kind);
+  return !['mode', 'hold', 'stop', 'restart', 'settings', 'cleanup', 'handleDialog', 'fitStage'].includes(action.kind);
 }
 /** The exact picture of the current page: what a click needs. Every input spends it until the next picture arrives. */
 export function frameMatchesSession(frame: Frame | null, session: BrowserSession | null): boolean {

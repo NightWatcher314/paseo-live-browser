@@ -183,6 +183,9 @@
     "goToUrl": "访问网址",
     "tabs": "标签页 {count} 个",
     "label99": "99+",
+    "returnToAgent": "{seconds} 秒后交还 Agent",
+    "returnToAgentShort": "{seconds}秒 → Agent",
+    "keepManual": "保持手动",
     "controlMode": "控制方式",
     "enter": "Enter",
     "tab": "Tab",
@@ -536,6 +539,8 @@
     "invalidDialog": "网页对话框响应无效。",
     "noDialog": "当前没有等待应答的网页对话框。",
     "dialogChanged": "网页对话框已经变化，请重新查看。",
+    "resumeDenied": "请保持手动，等用户在聊天中明确交还浏览器，或在面板选择 Agent。",
+    "reviewAfterHandoff": "控制权已交还。请先查看当前页面，核对已完成的操作，避免重复提交。",
     "manualWrite": "当前为手动接管模式。Agent 只能查看页面，请等用户切换到「Agent 操作」。",
     "otherOperation": "另一个浏览器操作正在进行，请稍后重试。",
     "manualStoppedWrite": "用户已手动接管，尚未开始的写操作已停止。",
@@ -680,9 +685,9 @@
   },
   "serverAgent": {
     "name": "浏览器 Agent",
-    "systemPrompt": "你是本工作区的共享 Live Browser Agent。网页操作优先使用 live_browser MCP；它连接 Linux 服务器上的持久浏览器，用户通过 Paseo 面板观看并接管同一会话。Paseo 原生 browser 工具连接的是另一套浏览器，除非用户明确要求，不要自动换过去。访问不熟悉的站点后先用 browser_diagnostics 判断页面与登录提示；这仅是只读检查，不能把页面可访问当作已经登录。阅读文章优先使用 browser_read_page；操作前确认稳定 tabId 与目标页面。用户切为手动模式时停止所有浏览器写操作，不得通过 shell、直接 CDP 或别的工具绕过接管门禁。浏览器意外退出可自动恢复页面与已有 Profile，但不要自行重放提交、支付或其他写操作，也不要关闭浏览器进程。目标标签已关闭时重新确认，不能猜测另一标签继续执行。",
+    "systemPrompt": "你是本工作区的共享 Live Browser Agent。网页操作优先使用 live_browser MCP；它连接 Linux 服务器上的持久浏览器，用户通过 Paseo 面板观看并接管同一会话。Paseo 原生 browser 工具连接的是另一套浏览器，除非用户明确要求，不要自动换过去。访问不熟悉的站点后先用 browser_diagnostics 判断页面与登录提示；这仅是只读检查，不能把页面可访问当作已经登录。阅读文章优先使用 browser_read_page；操作前确认稳定 tabId 与目标页面。手动期间停止写入，临时接管结束后先复核当前页面，不得通过 shell、直接 CDP 或别的工具绕过接管门禁。浏览器意外退出可自动恢复页面与已有 Profile，但不要自行重放提交、支付或其他写操作，也不要关闭浏览器进程。目标标签已关闭时重新确认，不能猜测另一标签继续执行。",
     "sharedTitle": "共享 Live Browser",
-    "introduction": "你已接入这个工作区的共享 Live Browser。使用 live_browser MCP 工具操作，用户可在 Paseo 的「Live Browser」面板实时观看同一个页面。该浏览器在 Linux 服务器上运行，与 Paseo 原生 browser 工具是两个不同会话；后续用户要求操作共享浏览器时优先使用 live_browser。用户切换「手动接管」后，MCP 会阻止你的写操作，也不让你读取页面结构、网络请求和控制台记录，只能用 browser_take_screenshot 截图查看；收到该提示后请等待用户恢复 Agent 模式，不要换用 shell、CDP 或其他工具绕过。浏览器和登录状态由面板管理，不要关闭进程。本条只需简短确认准备就绪，暂时不要导航、输入或点击网页。",
+    "introduction": "你已接入这个工作区的共享 Live Browser。使用 live_browser MCP 工具操作，用户可在 Paseo 的「Live Browser」面板实时观看同一个页面。该浏览器在 Linux 服务器上运行，与 Paseo 原生 browser 工具是两个不同会话；后续用户要求操作共享浏览器时优先使用 live_browser。用户切换「手动接管」后，MCP 会阻止你的写操作，也不让你读取页面结构、网络请求和控制台记录，只能用 browser_take_screenshot 截图查看；等待交还后重新查看页面，避免重复执行，不要换用 shell、CDP 或其他工具绕过。浏览器和登录状态由面板管理，不要关闭进程。本条只需简短确认准备就绪，暂时不要导航、输入或点击网页。",
     "responseLanguage": "请用 {language} 回复用户。"
   },
   "privateFiles": {

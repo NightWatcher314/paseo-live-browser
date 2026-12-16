@@ -28,7 +28,7 @@ Use it for agent-driven web testing, checking a dev server an agent just started
 ## Features
 
 - **Live view everywhere.** The page streams over Paseo's own connection (CDP screencast, WebP with JPEG fallback, 2x on Retina screens). Nothing extra is exposed to the network.
-- **Explicit handover.** An **Agent / Manual** switch shows who is in control. Clicking or scrolling the page takes over. While you are in control the agent cannot write, and it cannot read page structure, network or console, so passwords you type never reach its model.
+- **Explicit handover.** An **Agent / Manual** switch shows who is in control. Scrolling gives you control for 3 seconds and a normal click for 5. Further clicks and scrolling restart the countdown. Choose **Stay manual** to stay in control. Selecting **Manual**, editing a field, or a detected sign-in form keeps control with you. While manual, the agent cannot write or read page structure, network or console. Finish entering sensitive data and submit or clear the fields before returning control.
 - **Agents get the browser only when they use it.** Every interactive workspace agent gets the `live_browser` MCP server. The browser starts on the first tool call, and only then does a browser tab open in that workspace.
 - **Separate tabs, shared logins.** Workspaces using the same profile share a browser but keep separate tabs and downloads. By default they share a host-level login profile, so you sign in once. Agents can switch to a named profile, fork a read-only snapshot, or use an isolated one with `browser_profile`.
 - **Built for agents.** `browser_batch` runs up to 30 steps in one call, `browser_snapshot` accepts `interactiveOnly` and `filter` for compact snapshots, `browser_read_page` returns article text, `browser_diagnostics` explains login and network failures, and `browser_downloads` copies downloads into the workspace.
@@ -91,7 +91,7 @@ Use `browser_batch` for up to 30 known steps on the active tab. This example ope
 - `browser_click.target` accepts a snapshot ref, a unique selector or an exact accessible role and name. Ambiguous matches fail. For dynamic choices, inspect the current controls with `browser_find` or a filtered `finalSnapshot`.
 - `browser_resize` and `browser_emulate_media` work inside batches. To compare layouts, record the starting size from `browser_tabs({action:"list"})`, check each size and restore it at the end. Leave `filename` off the last screenshot to return it inline. Later steps can still reset the viewport or theme.
 - Both `browser_tabs` and `browser_batch` default to compact replies. Pass `output:"full"` for the complete session or intermediate action text. Batch steps report a zero-based index, tool and status. Text over 4,000 characters is marked as truncated. The reader keeps its own `maxChars` limit and returns intact JSON.
-- A failed step stops the batch by default. `stopOnError:false` lets later steps run after ordinary tool errors. Manual takeover always cancels pending steps. Check what already ran before retrying, including any planned restore steps.
+- A failed step stops the batch by default. `stopOnError:false` lets later steps run after ordinary tool errors. Taking control cancels pending steps. Interrupted batches report step status and omit page output. Review any uncertain step. Check what already ran before retrying, including any planned restore steps.
 
 ### Delegate a browser task
 
@@ -104,11 +104,13 @@ For a multi-step check that requires judgment, the main workspace agent can call
 }
 ```
 
+Select **Agent** to return control immediately. A main agent with delegation enabled can call `browser_resume` after a new explicit chat handoff such as “resume browser”. The server verifies the latest user message and its time against the last manual action. If verification fails, use the panel.
+
 The child uses the same tabs and login state. It gets the task and the profile instructions, so include the target, constraints and expected result. It runs with the selected profile's permissions. The plugin asks it to use only Live Browser tools. Its provider may also offer other tools. Paseo archives the child after the run and retains its history. The panel's linked agent stays unchanged.
 
 - The main agent receives a short answer and up to `maxScreenshots` inline screenshots (default 1, range 0–3). Use 0 for text only. Only screenshots taken by the child are included. The bridge keeps the most recent distinct images up to 2 million base64 characters each.
 - After 40 seconds the tool can return `running` and a `taskId`. Call `browser_task` again on the same connection with just `{"taskId":"…"}` to collect the result, or add `"cancel":true` to stop. A completed result expires after two minutes. `timeoutSeconds` limits the whole run (default 180, range 10–480).
-- One task owns the workspace browser at a time. Manual takeover stops the task. Check the page before retrying because completed actions persist. Direct browser tools remain available between tasks. The worker cannot delegate another browser task.
+- One task owns the workspace browser at a time. A temporary takeover lets the worker wait for control and inspect the page again. Locking manual control ends the task. Completed actions persist. Direct browser tools remain available between tasks. The worker cannot delegate another browser task.
 
 ## Settings
 

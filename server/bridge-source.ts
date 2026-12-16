@@ -3,7 +3,7 @@ import { bridgeBudgets, BUDGETS } from './budgets';
 import { MCP_ENVIRONMENT } from './runtime';
 import { BATCH_ALLOWED_TOOLS, CLICK_TARGET, EXTRA_TOOLS, OUTPUT_MODE, SNAPSHOT_FILTER_PROPERTIES, TABS_DESCRIPTION } from './inprocess-mcp';
 import { clickTarget, runBatch, validateBatch } from './mcp-steps';
-import { BROWSER_TASK_TOOL } from './browser-task';
+import { BROWSER_RESUME_TOOL, BROWSER_TASK_TOOL } from './browser-task';
 
 /**
  * The MCP bridge an Agent runs, written into the plugin's data directory so plugin bundling need not retain source files.
@@ -82,8 +82,9 @@ const lazyWorkspaceDir=cliFlag('--cwd');
 const taskParent=process.env.PASEO_LIVE_BROWSER_DELEGATE;
 const workerId=process.env.PASEO_LIVE_BROWSER_WORKER;
 const taskTool=${JSON.stringify(BROWSER_TASK_TOOL)};
+const resumeTool=${JSON.stringify(BROWSER_RESUME_TOOL)};
 function withDelegation(catalog){
- return taskParent&&!workerId?{...catalog,tools:[...catalog.tools,taskTool]}:catalog;
+ return taskParent&&!workerId?{...catalog,tools:[...catalog.tools,taskTool,resumeTool]}:catalog;
 }
 // What Playwright MCP writes (screenshots, request and console files, downloads) is for the daemon user alone, whatever
 // umask the Agent was started with.
@@ -294,7 +295,7 @@ const fileTools=new Set(['browser_file_upload','browser_drop']);
 const responseParts=new Set(['response-headers','response-body']);
 // Arbitrary Node.js in the Playwright MCP process is not a browsing tool: it would outlive manual takeover and act as the daemon user.
 const unsafeTools=new Set(['browser_run_code_unsafe','browser_run_code']);
-const serverInstructions=(taskParent&&!workerId?'For an independent multi-step web task, use browser_task to delegate it to the browser Agent profile. Keep single actions and known browser_batch steps direct. ':'')+'This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for known steps (returnLastScreenshot:true attaches the last screenshot without filename), browser_click with target {role,name} for a unique exact match, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console: inspect with browser_take_screenshot and wait for the user, never bypass with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
+const serverInstructions='Prefer available native tools, APIs or project CLIs for data, configuration and service operations. Use the browser for web interaction, login and visual checks. '+(taskParent&&!workerId?'Only after an explicit chat handoff from the user, call browser_resume. For an independent multi-step web task, use browser_task to delegate it to the browser Agent profile. Keep single actions and known browser_batch steps direct. ':'')+'This MCP controls the shared browser running on the Linux server, visible in the Paseo Live Browser panel where the user can watch and take over at any time. Prefer live_browser over CLI browsers for web browsing, debugging, login flows, and UI verification. Workspaces share the "default" profile automatically; switch to "isolated" or use browser_profile(action:"fork") when testing logged-out states or separate accounts. On complex pages, use browser_find({text|regex}) or browser_snapshot({interactiveOnly:true,filter:"<keyword>"}) for compact refs, browser_read_page for article text, browser_batch for known steps (returnLastScreenshot:true attaches the last screenshot without filename), browser_click with target {role,name} for a unique exact match, and browser_diagnostics for network/login issues. For browser_take_screenshot, omit filename or pass a relative path inside the workspace (never /tmp). Manual takeover blocks writes and reading page structure/network/console. Wait for control to return, then inspect the page again. Never replay interrupted writes or bypass manual control with shell or another browser. Request headers and bodies are blocked; browser_network_request accepts part "response-headers" or "response-body". Missing explicit tab targets fail instead of selecting another page. File uploads must be regular files inside the workspace directory.';
 const batchAllowedTools=new Set(${JSON.stringify([...BATCH_ALLOWED_TOOLS])});
 const snapshotFilterProperties=${JSON.stringify(SNAPSHOT_FILTER_PROPERTIES)};
 const extraTools=${JSON.stringify(EXTRA_TOOLS)};
@@ -531,7 +532,7 @@ async function ensureSessionMetadata(){
 }
 async function callInProcessMcp(fresh,name,args,signal){
  const timeoutMs=name==='browser_batch'&&Array.isArray(args?.steps)?Math.max(budgets.mcpCallMs+5000,args.steps.length*15000+30000):budgets.mcpCallMs+5000;
- const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args,workerId,...(name==='browser_task'?{taskParent}:{})}),signal:signal||AbortSignal.timeout(timeoutMs)});
+ const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args,workerId,...(name==='browser_task'||name==='browser_resume'?{taskParent}:{})}),signal:signal||AbortSignal.timeout(timeoutMs)});
  const data=await response.json();
  if(!response.ok)throw new Error(data?.error||text('callFailed'));
  return data;
@@ -642,6 +643,16 @@ async function handle(message){
  const name=message.params?.name;
  const args=message.params?.arguments||{};
  if(name==='browser_task')return browserTask(message,args);
+ if(name==='browser_resume'){
+  if(!taskParent||workerId||Object.keys(args).length)return refusal(message.id,text('unsupportedTool',{name}));
+  // Resuming must never start or wake a browser before the server checks the handoff.
+  try{
+   const fresh=await readMetadata();
+   if(fresh.mcpMode!=='inprocess')return refusal(message.id,text('unsupportedTool',{name}));
+   send({jsonrpc:'2.0',id:message.id,result:await callInProcessMcp(fresh,name,args)});
+  }catch(error){refusal(message.id,error instanceof Error?error.message:text('controlFailed'));}
+  return;
+ }
  // In-process control plane: zero @playwright/mcp child processes, zero URL/title tab guessing.
  if(lazyMode||metadata?.mcpMode==='inprocess'){
   try{

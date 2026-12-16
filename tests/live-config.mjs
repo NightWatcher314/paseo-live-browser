@@ -60,7 +60,7 @@ export function browserLaunchOptions() {
 
 /** Acceptance scripts are viewers too: obtain a fresh frame before a page-changing RPC. */
 export async function invokeBrowserRpc(daemon, method, input) {
-  if (method === 'browser.action' && !input.target && !['mode', 'stop', 'restart', 'cleanup', 'settings', 'handleDialog'].includes(input.action.kind)) {
+  if (method === 'browser.action' && !input.target && !['mode', 'hold', 'stop', 'restart', 'cleanup', 'settings', 'handleDialog'].includes(input.action.kind)) {
     const { frame } = await daemon.invokePluginRpc('live-browser', 'browser.frame', { workspaceId: input.workspaceId });
     if (!frame) throw new Error('A current browser frame is required before this acceptance action.');
     input = { ...input, target: { tabId: frame.tabId, viewRevision: frame.viewRevision } };

@@ -510,3 +510,68 @@ test('a viewer forgotten after 64 others still cannot replay older batches; view
   // An older client that always starts at 1 is below the floor until its own numbers pass it (see README).
   assert.equal((await input('old-client', 1, await picture(), [{ kind: 'text', text: 'OLD' }])).status, 'stale');
 });
+
+test('temporary scroll resets on activity, ignores another viewer hovering and returns on a still page', {timeout:25000}, async t => {
+  const {manager, picture, send} = await fixture(t);
+  const ws = 'workspace';
+  await manager.action(ws, {kind:'mode',mode:'agent'});
+  const updates: string[] = [];
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  manager.streamFrames(ws, {quality:'smooth'}, async event => {
+    if (event.session) updates.push(event.session.mode + ':' + Boolean(event.session.autoReturnAt));
+  }, abort.signal);
+  const scroll = {kind:'scroll',deltaX:0,deltaY:50} as const;
+  const first = await manager.action(ws, {kind:'takeover',then:scroll}, await picture());
+  assert.equal(first.mode, 'manual');
+  assert(first.autoReturnAt && first.autoReturnAt > Date.now() + 1800);
+  const tile = await picture();
+  const second = await send(tile, [scroll]);
+  const until = second.session.autoReturnAt!;
+  assert(until > first.autoReturnAt);
+  const hover = await send(tile, [{kind:'move',x:5,y:150}], 'other');
+  assert.equal(hover.session.inputScope, second.session.inputScope);
+  assert.equal(hover.session.autoReturnAt, until);
+  assert.equal((await manager.action(ws, {kind:'hold',autoReturnAt:first.autoReturnAt})).autoReturnAt, until);
+  await delay(until - Date.now() + 450);
+  assert.equal((await manager.state(ws)).mode,'agent');
+  assert(updates.includes('manual:true'));
+  assert.equal(updates.at(-1),'agent:false');
+  assert.equal((await manager.action(ws,{kind:'hold',autoReturnAt:until})).mode,'agent');
+});
+
+test('click handoff uses five seconds, rejects a stale picture, and respects lock, editing, and password fields', {timeout:24000}, async t => {
+  const {manager,picture,send,page} = await fixture(t);
+  const ws = 'workspace';
+  const click = async (y:number) => {
+    await manager.action(ws,{kind:'mode',mode:'agent'});
+    return manager.action(ws,{kind:'takeover',then:{kind:'click',x:15,y}},await picture());
+  };
+  await manager.action(ws,{kind:'mode',mode:'agent'});
+  const current = await manager.state(ws);
+  await assert.rejects(manager.action(ws,{kind:'takeover',then:{kind:'click',x:10,y:20}},
+    {tabId:current.activeTabId!,documentScope:current.documentScope!,viewRevision:'old'}));
+  assert.equal((await manager.state(ws)).mode,'agent');
+  const first = await click(160);
+  assert(first.autoReturnAt && first.autoReturnAt > Date.now()+3800);
+  const locked = await manager.action(ws,{kind:'hold',autoReturnAt:first.autoReturnAt});
+  assert.equal(locked.mode,'manual');
+  assert.equal(locked.autoReturnAt,null);
+  assert.equal(locked.inputScope,first.inputScope);
+  const scroll = {kind:'scroll',deltaX:0,deltaY:30} as const;
+  assert.equal((await send(await picture(),[scroll])).session.autoReturnAt,null);
+  assert.equal((await click(25)).autoReturnAt,null);
+  assert((await click(160)).autoReturnAt);
+  assert.equal((await send(await picture(),[{kind:'key',key:'Tab'}])).session.autoReturnAt,null);
+  await page.evaluate("document.querySelector('input').type='password'");
+  assert.equal((await click(180)).autoReturnAt,null);
+  await page.evaluate("document.querySelector('input').remove()");
+  await manager.action(ws,{kind:'mode',mode:'agent'});
+  const last = await manager.action(ws,{kind:'takeover',then:scroll},await picture());
+  assert(last.autoReturnAt);
+  await page.evaluate(`document.body.innerHTML='<iframe srcdoc="<input autocomplete=one-time-code>"></iframe>'`);
+  await delay(3500);
+  const protectedState = await manager.state(ws);
+  assert.equal(protectedState.mode,'manual');
+  assert.equal(protectedState.autoReturnAt,null);
+});
