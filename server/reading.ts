@@ -1,6 +1,6 @@
 import { t } from '../shared/text';
-import { createRequire } from 'node:module';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type { BrowserPage } from './browser-types';
 import { BUDGETS, withTimeout } from './budgets';
 import { withoutCredentials } from './navigation';
@@ -9,20 +9,44 @@ import type { BrowserReading, BrowserReadInput } from '../shared/browser';
 
 type ReadingInput = Omit<BrowserReadInput, 'workspaceId'>;
 type Capture = { title:string; url:string; html:string; visible:string; sourceTruncated:boolean };
-type ReaderRuntime = {
-  JSDOM:new (html:string,options:Record<string,unknown>)=>{window:{document:any;close():void}};
-  Readability:new (document:any,options:Record<string,unknown>)=>{parse():{title?:string;content?:string;textContent?:string}|null};
-  Turndown:new (options:Record<string,unknown>)=>{turndown(content:string):string};
-};
-const runtimes=new Map<string,ReaderRuntime>();
-function readerRuntime(root:string):ReaderRuntime {
-  let value=runtimes.get(root);
-  if(!value){
-    const require=createRequire(path.join(root,'package.json'));
-    value={JSDOM:require('jsdom').JSDOM,Readability:require('@mozilla/readability').Readability,Turndown:require('turndown')};
-    runtimes.set(root,value);
-  }
-  return value;
+type Article = { title:string; content:string };
+// Parsing a large page as an article takes hundreds of milliseconds of CPU. A worker keeps frames and other workspaces moving.
+const ARTICLE_WORKER=`const {parentPort,workerData}=require('node:worker_threads');
+const load=require('node:module').createRequire(workerData.packageJson);
+const {JSDOM}=load('jsdom'),{Readability}=load('@mozilla/readability'),Turndown=load('turndown');
+parentPort.on('message',({id,html,url})=>{
+ let result=null;
+ try{
+  const dom=new JSDOM(html,{url});
+  try{
+   const article=new Readability(dom.window.document,{charThreshold:100,maxElemsToParse:25000}).parse();
+   if(article?.content&&(article.textContent?.trim().length??0)>=80)result={title:article.title?.trim()??'',content:new Turndown({headingStyle:'atx',codeBlockStyle:'fenced'}).turndown(article.content).trim()};
+  }finally{dom.window.close();}
+ }catch{}
+ parentPort.postMessage({id,result});
+});`;
+type ArticleReader = { worker:Worker; pending:Map<number,(article:Article|null)=>void>; next:number };
+const readers=new Map<string,ArticleReader>();
+function articleReader(root:string):ArticleReader {
+  let reader=readers.get(root);
+  if(reader)return reader;
+  const worker=new Worker(ARTICLE_WORKER,{eval:true,workerData:{packageJson:path.join(root,'package.json')}});
+  const created:ArticleReader={worker,pending:new Map(),next:1};
+  worker.on('message',({id,result}:{id:number;result:Article|null})=>{const done=created.pending.get(id);created.pending.delete(id);done?.(result);});
+  // Missing reader dependencies, a crash or a terminated slow parse: every waiting read keeps its visible text.
+  const end=()=>{if(readers.get(root)===created)readers.delete(root);for(const done of created.pending.values())done(null);created.pending.clear();};
+  worker.on('error',end);worker.on('exit',end);
+  worker.unref();readers.set(root,created);
+  return created;
+}
+/** Readability's article as Markdown, or null for a page that is not an article. A parse longer than timeoutMs is abandoned. */
+export function parseArticle(html:string,url:string,runtimeRoot:string,timeoutMs:number):Promise<Article|null> {
+  const reader=articleReader(runtimeRoot),id=reader.next++;
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{reader.pending.delete(id);resolve(null);void reader.worker.terminate();},timeoutMs);
+    reader.pending.set(id,article=>{clearTimeout(timer);resolve(article);});
+    reader.worker.postMessage({id,html,url});
+  });
 }
 
 /** Read only the selected live page. No navigation, script execution from HTML, or credential access. A page that does not answer within timeoutMs fails the read. */
@@ -50,19 +74,8 @@ export async function readPageContent(page:BrowserPage,tabId:string,input:Readin
   let method:BrowserReading['method']='dom';
   let format:BrowserReading['format']='text';
   if(input.mode==='article'&&!selector){
-    try{
-      const runtime=readerRuntime(runtimeRoot??defaultRuntimeRoot());
-      const dom=new runtime.JSDOM(captured.html,{url:/^https?:/.test(captured.url)?captured.url:'https://local.invalid/'});
-      try{
-        const article=new runtime.Readability(dom.window.document,{charThreshold:100,maxElemsToParse:25000}).parse();
-        if(article?.content&&(article.textContent?.trim().length??0)>=80){
-          const turndown=new runtime.Turndown({headingStyle:'atx',codeBlockStyle:'fenced'});
-          content=turndown.turndown(article.content).trim();title=article.title?.trim()||title;method='readability';format='markdown';
-        }
-      }finally{dom.window.close();}
-    }catch{
-      // A non-article layout or unavailable reader dependencies retains the visible text fallback.
-    }
+    const article=await parseArticle(captured.html,/^https?:/.test(captured.url)?captured.url:'https://local.invalid/',runtimeRoot??defaultRuntimeRoot(),timeoutMs);
+    if(article){content=article.content;title=article.title||title;method='readability';format='markdown';}
   }
   const query=input.query?.trim();
   if(query){

@@ -8,6 +8,7 @@
 - 插件控制接口改为数据目录下的 Unix socket `gate.sock`（Windows 用命名管道），不再写 `gate.json` 和启动令牌。路径在插件重载后不变；插件进程退出后，bridge 直接提示重载插件，不再报 `fetch failed`。同一数据目录已有实例在运行时，第二个实例拒绝启动。
 - 外部脚本（例如 homelab-sso）改为连接 `gate.sock` 的 `/profile-cdp`。
 - 归档从未打开过浏览器的工作区时不再写入状态文件。启动时删除只含默认状态的工作区目录（以前每次归档都会留下一个），删除后行为不变。
+- `browser_read_page` 的正文提取（jsdom、Readability、Turndown）改在常驻 worker 线程里运行。以前大页面每次读取会让插件主线程停顿约 0.5–0.7 秒，期间所有工作区的推流和控制请求都会卡住；现在主线程不受影响。超过读取时限的解析会被放弃，返回可见文本。
 
 - 主会话可以通过 `browser_task` 将网页任务委派给使用 `browser` profile 的临时子 Agent，取回简短结果和关键截图。子 Agent 复用当前工作区的浏览器。手动接管会停止委派，结束后自动归档子 Agent。
 
