@@ -180,6 +180,7 @@ Companion plugins from the same author that pair well with Live Browser:
 npm ci
 npm run typecheck
 npm test
+npm run build:bridge   # after changing server/bridge/; npm test checks the bundle
 node scripts/preview.mjs --serve   # synthetic UI preview at http://127.0.0.1:4196
 ```
 

@@ -371,13 +371,13 @@ async function handle(message:Message){
   // Playwright MCP resolves and confines file names against its working directory, the workspace; not the client's roots.
   initializeParams=withoutRoots(message.params);
   if(lazyMode){
-   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.1.0'},instructions:serverInstructions(delegating)}});
+   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.2.0'},instructions:serverInstructions(delegating)}});
    return;
   }
   const fresh=await awaitMetadata(Number(process.env.PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS)||20000);
   metadata=fresh;
   if(fresh.mcpMode==='inprocess'){
-   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.1.0'},instructions:serverInstructions(delegating)}});
+   send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:initializeParams?.protocolVersion||'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'live-browser',version:'1.2.0'},instructions:serverInstructions(delegating)}});
    return;
   }
   await launch(fresh);

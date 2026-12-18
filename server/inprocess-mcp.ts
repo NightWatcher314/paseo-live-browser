@@ -509,7 +509,7 @@ export async function getLiveToolCatalog(runtimeRoot: string): Promise<McpToolDe
         await call(1, 'initialize', {
           protocolVersion: '2025-03-26',
           capabilities: {},
-          clientInfo: { name: 'live-browser-catalog', version: '1.1.0' },
+          clientInfo: { name: 'live-browser-catalog', version: '1.2.0' },
         });
         onmessage?.({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
         const listed = await call(2, 'tools/list', {});
@@ -600,7 +600,7 @@ export class InProcessMcpHost {
         {
           protocolVersion: '2025-03-26',
           capabilities: { roots: { listChanged: false } },
-          clientInfo: { name: 'live-browser', version: '1.1.0' },
+          clientInfo: { name: 'live-browser', version: '1.2.0' },
         },
         15000,
       );

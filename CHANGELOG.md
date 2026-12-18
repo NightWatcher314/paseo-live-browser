@@ -1,17 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-18
 
-升级后浏览器数据随所属 daemon 存放，原有登录状态自动迁移。
+浏览器数据改为随所属 daemon 存放，升级时自动迁移，登录状态保留。升级前已在运行的 Agent 会话要重启 MCP 才能继续使用浏览器（Claude Code 用 `/mcp` 重连，其他客户端新开会话）。
 
-- 数据目录默认改为 `$PASEO_HOME/plugin-data/live-browser/browser/`，每个 daemon 各用一份，测试 daemon 不再覆盖正在使用的控制入口、bridge 脚本和 Profile。第一个启动的新版本 daemon 接管旧的 `<运行时目录>/visual/`，并在原路径留下指向新目录的链接，已有 Agent 会话按原命令行重启 MCP 时仍可用。设置了 `PASEO_LIVE_BROWSER_DATA` 时不迁移。
-- 插件控制接口改为数据目录下的 Unix socket `gate.sock`（Windows 用命名管道），不再写 `gate.json` 和启动令牌。路径在插件重载后不变；插件进程退出后，bridge 直接提示重载插件，不再报 `fetch failed`。同一数据目录已有实例在运行时，第二个实例拒绝启动。
-- 外部脚本（例如 homelab-sso）改为连接 `gate.sock` 的 `/profile-cdp`。
-- 归档从未打开过浏览器的工作区时不再写入状态文件。启动时删除只含默认状态的工作区目录（以前每次归档都会留下一个），删除后行为不变。
+- 数据目录默认改为 `$PASEO_HOME/plugin-data/live-browser/browser/`，每个 daemon 各用一份，测试 daemon 不再覆盖正在使用的控制入口、bridge 脚本和 Profile。第一个启动新版本的 daemon 接管旧的 `<运行时目录>/visual/`，并在原路径留下指向新目录的链接。设置了 `PASEO_LIVE_BROWSER_DATA` 时不迁移。
+- 插件控制接口改为数据目录下的 Unix socket `gate.sock`（Windows 用命名管道），不再写 `gate.json` 和启动令牌。路径在插件重载后不变；插件进程退出后，bridge 提示重载插件，不再只报 `fetch failed`。同一数据目录已有实例在运行时，第二个实例拒绝启动。调用 `/profile-cdp` 的外部脚本要改为连接 `gate.sock`。
+- 临时接管：Agent 模式下滚动或点击页面会临时接管，滚动后空闲 3 秒、普通点击后空闲 5 秒自动交还，「保持手动」可以锁定。接入委派的主会话在用户明确交还后可以调用 `browser_resume`。交还后 Agent 要先重新查看页面，已执行的操作不会重放。
+- 自适应推流：每个观看端按回执延迟、解码耗时和在途图片量独立调节帧率、画质和尺寸，等待发送的画面只保留最新一张，静止后补一张高清图。应用进入后台或面板隐藏时停止推流。「⋯ → 画面」可以切换档位，查看动态帧率上限和反馈延迟。
+- 悬停效果保留在页面上；切换控制权后，等画面可用再继续操作。
+- 工作区归档后再恢复，固定的面板仍在原工作区。新增只读接口 `browser.active_workspaces`，供归档前检查哪些工作区的浏览器还在运行，包括插件重启后遗留的进程。
+- 归档从未打开过浏览器的工作区时不再写入状态文件。启动时删除只含默认状态的工作区目录，删除后行为不变。
 - `browser_read_page` 的正文提取（jsdom、Readability、Turndown）改在常驻 worker 线程里运行。以前大页面每次读取会让插件主线程停顿约 0.5–0.7 秒，期间所有工作区的推流和控制请求都会卡住；现在主线程不受影响。超过读取时限的解析会被放弃，返回可见文本。
 - `browser_downloads` 把文件复制进工作区时按真实路径检查目标：工作区里指向外部的目录软链接、或目标位置本身是软链接，都会被拒绝，和上传的规则一致。
-
 - 主会话可以通过 `browser_task` 将网页任务委派给使用 `browser` profile 的临时子 Agent，取回简短结果和关键截图。子 Agent 复用当前工作区的浏览器。手动接管会停止委派，结束后自动归档子 Agent。
+- MCP bridge 改为从 `server/bridge/` 的 TypeScript 源码构建（`npm run build:bridge`），`BrowserManager` 按职责拆成多个模块，行为不变。
 
 ## 1.1.0 - 2026-12-15
 

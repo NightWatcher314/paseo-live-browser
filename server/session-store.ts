@@ -72,7 +72,7 @@ export class SessionStore{
  }
  async atomicPrivate(file:string,content:string):Promise<void>{const directory=path.dirname(file);await ensurePrivateDirectory(directory,directory===this.dataRoot?t('runtime.dataDirectory'):t('runtime.workspaceDirectory'));const tmp=`${file}.${randomUUID()}.tmp`;await writeFile(tmp,content,{mode:0o600});await rename(tmp,file);await chmod(file,0o600);}
  /**
-  * A workspace folder that holds only the state a new session starts with changes nothing when it goes. Up to 1.2 archiving
+  * A workspace folder that holds only the state a new session starts with changes nothing when it goes. Up to 1.1 archiving
   * wrote one for every archived workspace, also those that never had a browser.
   */
  async removeFreshFolders(names:string[]):Promise<void>{
