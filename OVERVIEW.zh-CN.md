@@ -47,7 +47,7 @@ Agent 读到的内容，包括每个打开的标签页的完整地址，都会�
 
 ## 主机上的数据
 
-每个工作区的数据保存在 `~/.local/share/paseo-live-browser/visual/<workspace id>/` 或 `PASEO_LIVE_BROWSER_DATA` 指定的目录下，这些都是 daemon 用户自己的真实目录，权限设为 0700。
+每个 daemon 的浏览器数据保存在 `$PASEO_HOME/plugin-data/live-browser/browser/` 或 `PASEO_LIVE_BROWSER_DATA` 指定的目录下，每个工作区一个子目录，这些都是 daemon 用户自己的真实目录，权限设为 0700。数据目录里还有 bridge 脚本和 `gate.sock`，Agent 通过这个 socket 访问插件。旧版本共用的 `~/.local/share/paseo-live-browser/visual/` 会迁到第一个启动新版本的 daemon 下。
 
 - `profile/`：Cookie、登录状态、历史和缓存。
 - `state.json`：用于恢复的模式、尺寸、设置和标签页地址；地址不含账号密码、片段，也不含名字看起来是一次性的参数（启发式判断）。

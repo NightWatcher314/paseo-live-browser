@@ -68,7 +68,7 @@ Open **⋯ → Diagnostics** in the browser view to confirm Chromium, agent tool
 
 ## How it works
 
-1. The plugin's server side starts Chrome on demand for each shared profile and hibernates idle sessions. Native profiles live under `~/.local/share/paseo-live-browser/visual/.profiles/<name>/chromium/`.
+1. The plugin's server side starts Chrome on demand for each shared profile and hibernates idle sessions. Native profiles live under `$PASEO_HOME/plugin-data/live-browser/browser/.profiles/<name>/chromium/`, so each daemon keeps its own.
 2. Paseo clients receive frames and send input through plugin RPC and subscriptions, over the connection you already use for Paseo.
 3. Agents talk to `live_browser`, a small bridge in front of Playwright MCP. The bridge allows a fixed list of tools, applies manual takeover, refuses request headers and bodies, keeps uploads inside the workspace folder, and routes navigation through the same address rules as the panel.
 4. Until an agent calls a browser tool, the bridge answers MCP discovery and listing itself, so starting an agent never starts a browser.
@@ -135,7 +135,7 @@ Environment variables for the daemon process:
 | Variable | Purpose |
 | --- | --- |
 | `PASEO_LIVE_BROWSER_RUNTIME` | Runtime directory (default `~/.local/share/paseo-live-browser`) |
-| `PASEO_LIVE_BROWSER_DATA` | Per-workspace browser data (default `<runtime>/visual`) |
+| `PASEO_LIVE_BROWSER_DATA` | Browser data of this daemon (default `$PASEO_HOME/plugin-data/live-browser/browser`) |
 | `PASEO_LIVE_BROWSER_EXECUTABLE` | Chrome or Chromium binary to use |
 | `PASEO_LIVE_BROWSER_PROXY` | Proxy for the browser only (no credentials) |
 | `PASEO_LIVE_BROWSER_SANDBOX` | `1` forces Chromium's sandbox on, `0` off; automatic when unset |
@@ -146,7 +146,7 @@ Environment variables for the daemon process:
 - Frames, titles and addresses go only to your Paseo clients. Whatever the agent reads, including open tab addresses, goes into its model conversation.
 - Profiles, cookies and logins stay on the daemon host in directories readable only by the daemon user (0700). The plugin’s AES-GCM encryption covers snapshots only. Treat native Chromium profiles as sensitive data.
 - The browser can reach anything the host can, including `localhost` and private networks. Link-local and cloud metadata addresses are refused.
-- Chromium's debugging port listens on 127.0.0.1 without authentication. Use a host you do not share with untrusted local users.
+- Agents reach the plugin through a Unix socket in the data directory that only the daemon user can open. Chromium's debugging port listens on 127.0.0.1 without authentication. Use a host you do not share with untrusted local users.
 
 The full data, network and process list is in [OVERVIEW.md](OVERVIEW.md).
 

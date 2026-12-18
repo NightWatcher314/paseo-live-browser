@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { bridgeScript } from '../server/bridge-source';
 import { BUDGETS } from '../server/budgets';
+import { controlSocketPath } from '../server/gate';
 import { isBrowserCommandLine, ownedCommandLineScript } from '../server/windows-process';
 
 // The bridge's Windows check, run on this host. A preload makes the bridge process alone say it is on Windows and gives it
@@ -52,9 +53,9 @@ Date.now=()=>started+Number(readFileSync(${JSON.stringify(file('clock'))},'utf8'
     controls.push(`${request.url} ${request.headers.authorization}`);
     response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"ok":true}');
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  // The bridge believes it is on Windows and opens a named pipe. On this host that name is a socket file in its working directory.
+  await new Promise<void>(resolve => server.listen(path.join(root, controlSocketPath(root, 'win32')), resolve));
   t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
-  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   /** A running process for session.json to name. */
   const standIn = async () => {
     const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1<<30)'], { stdio: 'ignore' });
@@ -63,9 +64,9 @@ Date.now=()=>started+Number(readFileSync(${JSON.stringify(file('clock'))},'utf8'
     return child;
   };
   /** session.json as the plugin writes it: every browser it starts gets a new token and epoch. */
-  const connect = (browserPid: number, session = { token: 'test-token', epoch: 1 }) => writeFile(path.join(data, 'session.json'), JSON.stringify({ version: 2, workspaceId: 'workspace', endpoint, cdpEndpoint: 'http://127.0.0.1:9', mcpCli: cli, artifactDir: path.join(data, 'artifacts'), workspaceDirectory: null, browserPid, ...session }));
+  const connect = (browserPid: number, session = { token: 'test-token', epoch: 1 }) => writeFile(path.join(data, 'session.json'), JSON.stringify({ version: 2, workspaceId: 'workspace', cdpEndpoint: 'http://127.0.0.1:9', mcpCli: cli, artifactDir: path.join(data, 'artifacts'), workspaceDirectory: null, browserPid, ...session }));
   const start = () => {
-    const child = spawn(process.execPath, ['--require', file('preload.cjs'), file('bridge.mjs'), path.join(data, 'session.json')], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SystemRoot: root } });
+    const child = spawn(process.execPath, ['--require', file('preload.cjs'), file('bridge.mjs'), path.join(data, 'session.json')], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SystemRoot: root } });
     const stop = async () => { if (child.exitCode !== null || child.signalCode !== null) return; child.stdin.end(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); await once(child, 'exit'); clearTimeout(timer); };
     t.after(stop);
     let id = 0; const pending = new Map<number, (value: any) => void>();

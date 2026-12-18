@@ -1,12 +1,34 @@
 import type { BrowserEngine } from '../shared/fork-settings';
 import { t } from '../shared/text';
+import { lstat, mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { blockedHostResolverRules } from './navigation';
+import { paseoHome } from './i18n-server';
 
 export type { BrowserEngine };
 /** Host runtime (Playwright, Playwright MCP, reader libraries, optional lib/ and fonts.conf); prepared once by scripts/setup-runtime.mjs. */
 export function defaultRuntimeRoot(env:NodeJS.ProcessEnv=process.env):string{return env.PASEO_LIVE_BROWSER_RUNTIME||path.join(homedir(),'.local/share/paseo-live-browser');}
+/** Browser data belongs to one daemon: profiles, workspace state, the bridge script and the control socket. PASEO_LIVE_BROWSER_DATA overrides it. */
+export function defaultDataRoot(env:NodeJS.ProcessEnv=process.env):string{return env.PASEO_LIVE_BROWSER_DATA||path.join(paseoHome(env),'plugin-data','live-browser','browser');}
+/**
+ * Up to 1.1 every daemon of a user shared `<runtime>/visual`. The first daemon that starts without its own data takes that
+ * directory over and leaves a link at the old path, so bridges started with the old command line still work. An older plugin
+ * version that still serves the directory keeps it.
+ */
+export async function adoptLegacyData(runtimeRoot:string,dataRoot:string):Promise<boolean>{
+ const legacy=path.join(runtimeRoot,'visual');
+ const [old,current]=await Promise.all([lstat(legacy).catch(()=>null),lstat(dataRoot).catch(()=>null)]);
+ if(!old?.isDirectory()||current)return false;
+ const gate=await readFile(path.join(legacy,'gate.json'),'utf8').then(text=>JSON.parse(text) as {pid?:unknown},()=>null);
+ if(typeof gate?.pid==='number'&&processAlive(gate.pid))return false;
+ await mkdir(path.dirname(dataRoot),{recursive:true,mode:0o700});
+ await rename(legacy,dataRoot);
+ await rm(path.join(dataRoot,'gate.json'),{force:true});
+ await symlink(dataRoot,legacy);
+ return true;
+}
+function processAlive(pid:number):boolean{try{process.kill(pid,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code==='EPERM';}}
 /** Optional engine override via PASEO_LIVE_BROWSER_ENGINE: system-chrome, full-chromium, or headless-shell. */
 export function browserEngineFromEnv(env:NodeJS.ProcessEnv=process.env):BrowserEngine|undefined{
  const value=env.PASEO_LIVE_BROWSER_ENGINE?.trim();

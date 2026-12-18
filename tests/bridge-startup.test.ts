@@ -28,7 +28,7 @@ async function fixture(state:Record<string,unknown>|null,mcpCli?:(root:string)=>
   await writeFile(path.join(root,'bridge.mjs'),bridgeScript(runtime));await writeFile(cli,fakeMcp);await writeFile(path.join(root,'elsewhere.mjs'),fakeMcp);
   if(state)await writeFile(path.join(workspace,'state.json'),JSON.stringify(state));
   const metadata=path.join(workspace,'session.json'),profile=path.join(workspace,'profile'),browserPid=chromium(profile).pid;
-  const connect=(pid=browserPid)=>writeFile(metadata,JSON.stringify({version:2,workspaceId:'workspace',endpoint:'http://127.0.0.1:9',token:'test',cdpEndpoint:'http://127.0.0.1:9',mcpCli:mcpCli?mcpCli(root):cli,artifactDir:root,browserPid:pid,epoch:1}));
+  const connect=(pid=browserPid)=>writeFile(metadata,JSON.stringify({version:2,workspaceId:'workspace',token:'test',cdpEndpoint:'http://127.0.0.1:9',mcpCli:mcpCli?mcpCli(root):cli,artifactDir:root,browserPid:pid,epoch:1}));
   return {root,metadata,connect,started:path.join(path.dirname(cli),'started.log')};
 }
 async function initialize(root:string,metadata:string,env:Record<string,string>={}){

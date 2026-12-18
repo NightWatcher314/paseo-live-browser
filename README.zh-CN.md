@@ -269,7 +269,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 | 环境变量（daemon 进程） | 用途 | 默认 |
 | --- | --- | --- |
 | `PASEO_LIVE_BROWSER_RUNTIME` | 运行时目录（Playwright、MCP、正文提取库，可选 `lib/`、`fonts.conf`） | `~/.local/share/paseo-live-browser` |
-| `PASEO_LIVE_BROWSER_DATA` | 各工作区的浏览器数据目录 | `<运行时目录>/visual` |
+| `PASEO_LIVE_BROWSER_DATA` | 这个 daemon 的浏览器数据目录 | `$PASEO_HOME/plugin-data/live-browser/browser` |
 | `PASEO_LIVE_BROWSER_EXECUTABLE` | 显式指定 Chromium / Chrome 可执行文件 | 自动查找 |
 | `PASEO_LIVE_BROWSER_PROXY` | 只给共享浏览器设置代理（`host:port` 或 `scheme://host:port`；含账号密码时拒绝启动，因为它会出现在 Chromium 命令行里） | 不设置时沿用 daemon 的 `HTTP(S)_PROXY` / `ALL_PROXY` |
 | `PASEO_LIVE_BROWSER_SANDBOX` | `1` 总是开启 Chromium 沙箱（主机不支持时启动失败）；`0` 总是关闭 | 不设置时自动：先开沙箱，主机不支持时改用 `--no-sandbox` 并在页面诊断里提示 |
@@ -287,7 +287,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 | `agent.json` | 关联的浏览器 Agent ID（只读取 4 KB 以内的普通文件）。 |
 | `artifacts/` | Playwright MCP 写入的文件：Agent 工具自动命名保存的截图、快照、网络请求和响应内容；浏览器 Agent 会话连接期间每个标签页的控制台输出（`console-*.log`，持续追加，也包括你手动接管期间的输出）；这期间网页下载的文件也可能存到这里（用网站给的文件名，见下）。这里的每个普通文件按同一规则清理：超过 48 小时或总量超过 256 MB 时自动删除较旧的文件（保留最新的一份和 5 分钟内的文件），也可在 **资源与恢复** 里立即按同样规则清理；子目录和符号链接不处理。 |
 
-- 数据目录根部还有插件写入的 `mcp-bridge.mjs`。
+- 数据目录根部还有插件写入的 `mcp-bridge.mjs` 和控制 socket `gate.sock`（0600，Windows 上是命名管道）。bridge 和外部脚本通过它访问插件；插件退出后连接被拒绝，bridge 会提示重载插件。
 - 网页下载的文件由 Playwright 为插件的浏览器连接建立的临时目录接收（系统临时目录下的 `playwright-artifacts-*`，只有 daemon 用户可读写），
   浏览器停止、重启或插件卸载时删除；daemon 被强制结束时可能留下，需要时手动清理。本版没有下载管理。
   浏览器 Agent 会话连接期间，Playwright MCP 可能用网站给的文件名把网页下载（包括你手动接管期间的下载）另存到 `artifacts/`，按上表规则清理；
@@ -325,7 +325,7 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 - Chromium 关闭了后台联网和组件更新。代理见上表。Chromium 只继承 PATH、HOME、语言、时区、临时目录、XDG 目录、代理和字体等必要的环境变量；
   运行时目录有 `lib/` 时才把它加入 `LD_LIBRARY_PATH`。
 - 进程：每个运行中的工作区浏览器一个 Chromium；每个浏览器 Agent 会话一个 Node.js bridge 和一个 Playwright MCP 进程。
-- Chromium 调试端口和插件控制接口只监听 `127.0.0.1`。控制接口需要 `session.json` 里该工作区的令牌；**调试端口没有认证**：
+- 插件控制接口只在数据目录的 Unix socket 上监听，工作区操作还需要 `session.json` 里该工作区的令牌。Chromium 调试端口只监听 `127.0.0.1`，**没有认证**：
   本机任何账号或进程连上它，就能拿到这个工作区 Profile 的全部 Cookie（包括 HttpOnly）和登录状态，读取页面内容，在已登录的网站里执行脚本，
   并绕过手动接管。调试地址已不出现在任何命令行里（Playwright MCP 从环境变量读取），但端口藏不住：其他账号读 `/proc/net/tcp` 就能找到
   监听 127.0.0.1 的端口，`hidepid` 只隐藏进程，不隐藏套接字。根本的修法是 Chromium 改用 `--remote-debugging-pipe`，再由插件提供一个
@@ -367,7 +367,7 @@ npm run test:ui   # Playwright 在桌面 1120×760 和手机 390×844 下检查�
 已有运行时的验收环境不需要重装依赖。用一个真实临时目录作为运行时根目录，将已安装的 `node_modules` 复制或写时复制到其中，
 只读复用 Chromium、可选 `lib/` 和字体配置，再通过 `PASEO_LIVE_BROWSER_RUNTIME` 指到它。
 运行时根目录不能是符号链接，`node_modules` 也不能链接到目录外，否则 MCP 可执行文件的真实路径校验会拒绝启动。
-`PASEO_LIVE_BROWSER_DATA` 可进一步把测试数据放到另一个临时目录。若测试 daemon 需要浏览器，启动 daemon 前也要设置这些变量。
+浏览器数据默认跟随 `PASEO_HOME`，测试 daemon 换了 `PASEO_HOME` 就自动使用自己的数据目录；`PASEO_LIVE_BROWSER_DATA` 可另行指定。若测试 daemon 需要浏览器，启动 daemon 前设置这些变量。
 测试前清除 `PASEO_AGENT_ID`、`PASEO_AGENT_CWD`，并把 `PASEO_HOME` 指到临时目录，避免调用当前会话或默认 daemon。
 
 - `npm run preview:build` 生成 `preview/dist/`（`node scripts/preview.mjs --serve` 在 `127.0.0.1:4196` 提供，可用

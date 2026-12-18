@@ -13,14 +13,15 @@ import { TestBrowserManager as BrowserManager } from './manual-action';
 import { safeFailure, type BrowserManagerOptions } from '../server/browser-manager';
 import { defaultRuntimeRoot } from '../server/runtime';
 import { WorkspaceDirectory, type PaseoWorkspace } from '../server/service';
+import { gateFetch } from './gate-client';
 
 // Real Chromium with temporary profiles and a synthetic loopback site. No daemon, account or existing browser is touched.
 const runtimeRoot = defaultRuntimeRoot();
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** A request the client gives up on after ms, like the bridge does at the end of its budget. */
 const abortAfter = (ms:number) => { const controller = new AbortController(); setTimeout(() => controller.abort(), ms); return controller.signal; };
-type Metadata = { endpoint:string; token:string; cdpEndpoint:string; browserPid:number; workspaceDirectory:string|null };
-const metadata = async (manager:BrowserManager, workspaceId:string) => JSON.parse(await readFile(manager.metadataPath(workspaceId), 'utf8')) as Metadata;
+type Metadata = { socket:string; token:string; cdpEndpoint:string; browserPid:number; workspaceDirectory:string|null };
+const metadata = async (manager:BrowserManager, workspaceId:string):Promise<Metadata> => ({ ...JSON.parse(await readFile(manager.metadataPath(workspaceId), 'utf8')), socket:manager.socketPath });
 
 async function site(t:TestContext) {
   const hits:string[] = [];
@@ -48,7 +49,7 @@ async function managed(t:TestContext, options:BrowserManagerOptions = {}) {
 }
 
 async function post(meta:Metadata, route:string, body:Record<string,unknown>, signal?:AbortSignal) {
-  const response = await fetch(`${meta.endpoint}/${route}`, { method:'POST', headers:{ 'content-type':'application/json', authorization:`Bearer ${meta.token}` }, body:JSON.stringify({ owner:'hardening-test', pid:process.pid, ...body }), signal });
+  const response = await gateFetch(meta.socket, route, { method:'POST', headers:{ 'content-type':'application/json', authorization:`Bearer ${meta.token}` }, body:JSON.stringify({ owner:'hardening-test', pid:process.pid, ...body }), signal });
   return { status:response.status, body:await response.json() as Record<string, any> };
 }
 
@@ -61,7 +62,7 @@ test('each workspace browser has its own control token, also for reading and dia
   assert.equal((await post(a, 'read', { workspaceId:'token-a', mode:'visible' })).status, 200);
   assert.equal((await post(b, 'diagnostics', { workspaceId:'token-b' })).status, 200);
   assert.equal((await post({ ...a, token:'0'.repeat(64) }, 'read', { workspaceId:'token-a' })).status, 401);
-  assert.equal((await fetch(`${a.endpoint}/read`, { headers:{ authorization:`Bearer ${a.token}` } })).status, 401, 'only POST is accepted');
+  assert.equal((await gateFetch(a.socket, 'read', { headers:{ authorization:`Bearer ${a.token}` } })).status, 401, 'only POST is accepted');
   await manager.action('token-b', { kind:'stop' });
   assert.equal((await post(b, 'read', { workspaceId:'token-b' })).status, 401, 'a stopped browser\'s token stops working');
   await manager.start('token-b');
@@ -337,7 +338,7 @@ test('plugin restoration removes a session.json a crash left behind, before an A
   const leftover = async (id:string, browserPid:number) => {
     await mkdir(path.join(dataRoot, id), { recursive:true, mode:0o700 });
     await writeFile(path.join(dataRoot, id, 'state.json'), JSON.stringify({ version:2, desiredRunning:false }), { mode:0o600 });
-    await writeFile(manager.metadataPath(id), JSON.stringify({ version:2, workspaceId:id, endpoint:'http://127.0.0.1:9', token:'0'.repeat(64), cdpEndpoint:'http://127.0.0.1:9', browserPid, epoch:1 }), { mode:0o600 });
+    await writeFile(manager.metadataPath(id), JSON.stringify({ version:2, workspaceId:id, token:'0'.repeat(64), cdpEndpoint:'http://127.0.0.1:9', browserPid, epoch:1 }), { mode:0o600 });
   };
   await leftover('crashed', exited.pid!); await leftover('still-running', orphan.pid!);
   await manager.restore(['crashed', 'still-running']);

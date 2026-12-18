@@ -32,6 +32,7 @@ export const bridgeMessages=()=>({
  mcpUnavailable:t('bridge.mcpUnavailable'),
  toolTimeout:t('bridge.toolTimeout'),
  controlFailed:t('bridge.controlFailed'),
+ gateUnavailable:t('bridge.gateUnavailable'),
  pathsArray:t('bridge.pathsArray'),
  workspaceMissing:t('bridge.workspaceMissing'),
  invalidUploadPath:t('bridge.invalidUploadPath'),
@@ -65,7 +66,8 @@ import {constants} from 'node:fs';
 import {lstat,open,readFile,realpath,stat} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {createInterface} from 'node:readline';
-import {randomUUID} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
+import {createHash,randomUUID} from 'node:crypto';
 
 const runtimeRoot=__LIVE_BROWSER_RUNTIME_ROOT__;
 const budgets=__LIVE_BROWSER_BUDGETS__;
@@ -73,6 +75,9 @@ const mcpEnvironment=__LIVE_BROWSER_MCP_ENVIRONMENT__;
 let messages=__LIVE_BROWSER_TEXT__;
 function text(id,params={}){return (messages[id]||id).replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g,(whole,key)=>Object.hasOwn(params,key)?String(params[key]??''):whole);}
 const metadataPath=process.argv[2];
+// The plugin's control socket for its data directory, two levels above this workspace's session.json (server/gate.ts).
+const dataRoot=resolve(dirname(dirname(metadataPath)));
+const gateSocket=process.platform==='win32'?'\\\\.\\pipe\\paseo-live-browser-'+createHash('sha256').update(dataRoot).digest('hex').slice(0,24):join(dataRoot,'gate.sock');
 if(!metadataPath) throw new Error(text('metadataRequired'));
 const cliArgs=process.argv.slice(3);
 const lazyMode=cliArgs.includes('--lazy');
@@ -148,7 +153,6 @@ let confirmedBrowser={session:'',at:0};
 function windowsArguments(commandLine){return (commandLine.match(/(?:[^" \t\r\n]+|"[^"]*")+/g)||[]).map(argument=>argument.replace(/"/g,''));}
 function expectedProfileDir(value){
  if(typeof value?.profileDir==='string'&&isAbsolute(value.profileDir)){
-  const dataRoot=dirname(dirname(metadataPath));
   if(inside(dataRoot,value.profileDir))return value.profileDir;
  }
  return join(dirname(metadataPath),'profile');
@@ -182,7 +186,7 @@ async function readMetadata(){
  try{value=await readJson(metadataPath,1048576);}
  catch(error){if(error&&error.code==='ENOENT')throw notRunning();throw error;}
  if(value.text&&typeof value.text==='object')messages={...messages,...value.text};
- for(const key of ['endpoint','cdpEndpoint']){const url=new URL(value[key]);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1')throw new Error(text('loopbackRequired'));}
+ const cdp=new URL(value.cdpEndpoint);if(cdp.protocol!=='http:'||cdp.hostname!=='127.0.0.1')throw new Error(text('loopbackRequired'));
  if(!await browserRunning(value))throw notRunning();
  return value;
 }
@@ -256,15 +260,21 @@ function callChild(method,params,timeoutMs){
   pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
  });
 }
-async function ensureWorkspaceStarted(){
- const gateFile=join(dirname(dirname(metadataPath)),'gate.json');
- const gate=await readJson(gateFile,65536);
- const endpointUrl=new URL(gate.endpoint);
- if(endpointUrl.protocol!=='http:'||endpointUrl.hostname!=='127.0.0.1')throw new Error(text('loopbackRequired'));
- const response=await fetch(gate.endpoint+'/ensure',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+gate.token},body:JSON.stringify({workspaceId:lazyWorkspaceId,...(lazyWorkspaceDir?{workspaceDirectory:lazyWorkspaceDir}:{})}),signal:AbortSignal.timeout(30000)});
- const data=await response.json();
- if(!response.ok)throw new Error(data.error||text('controlFailed'));
- return data;
+// One POST to the plugin over its control socket. No socket, or nobody answering on it, means the plugin is not running.
+function gateCall(route,body,{token,signal,timeoutMs,failure='controlFailed'}){
+ return new Promise((resolve,reject)=>{
+  const request=httpRequest({socketPath:gateSocket,path:'/'+route,method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},signal:signal||AbortSignal.timeout(timeoutMs)},response=>{
+   let raw='';response.setEncoding('utf8');
+   response.on('data',chunk=>{raw+=chunk;});
+   response.on('error',reject);
+   response.on('end',()=>{let data;try{data=JSON.parse(raw);}catch{data=null;}if(response.statusCode===200)resolve(data);else reject(new Error(data?.error||text(failure)));});
+  });
+  request.on('error',error=>reject(error.code==='ENOENT'||error.code==='ECONNREFUSED'?new Error(text('gateUnavailable')):error));
+  request.end(JSON.stringify(body));
+ });
+}
+function ensureWorkspaceStarted(){
+ return gateCall('ensure',{workspaceId:lazyWorkspaceId,...(lazyWorkspaceDir?{workspaceDirectory:lazyWorkspaceDir}:{})},{timeoutMs:30000});
 }
 async function ensureChild(){
  let fresh;
@@ -274,7 +284,7 @@ async function ensureChild(){
   await ensureWorkspaceStarted();
   fresh=await awaitMetadata(15000);
  }
- if(child&&fresh.cdpEndpoint===metadata?.cdpEndpoint&&fresh.endpoint===metadata?.endpoint&&fresh.workspaceDirectory===metadata?.workspaceDirectory){metadata=fresh;return;}
+ if(child&&fresh.cdpEndpoint===metadata?.cdpEndpoint&&fresh.workspaceDirectory===metadata?.workspaceDirectory){metadata=fresh;return;}
  await launch(fresh);
  if(initializeParams){await callChild('initialize',initializeParams,budgets.mcpCallMs);if(initialized)child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');}
 }
@@ -282,8 +292,7 @@ async function ensureChild(){
 const controlTimeouts={read:budgets.readMs,diagnostics:budgets.readMs,tabs:budgets.tabsMs};
 async function control(action,extra={}){
  const fresh=await readMetadata();
- const response=await fetch(fresh.endpoint+'/'+action,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({...extra,workspaceId:fresh.workspaceId,owner,pid:process.pid}),signal:AbortSignal.timeout(controlTimeouts[action]||budgets.controlMs)});
- const data=await response.json(); if(!response.ok)throw new Error(data.error||text('controlFailed')); return data;
+ return gateCall(action,{...extra,workspaceId:fresh.workspaceId,owner,pid:process.pid},{token:fresh.token,timeoutMs:controlTimeouts[action]||budgets.controlMs});
 }
 // Playwright MCP 0.0.82 tools the shared browser offers. Any other tool, including ones a later MCP adds, is refused.
 const readonlyTools=new Set(['browser_snapshot','browser_find','browser_wait_for','browser_take_screenshot','browser_console_messages','browser_network_requests','browser_network_request']);
@@ -512,13 +521,7 @@ async function selectActiveTabForLease(leaseId){
 }
 async function fetchLiveToolsFromGate(){
  try{
-  const gateFile=join(dirname(dirname(metadataPath)),'gate.json');
-  const gate=await readJson(gateFile,65536);
-  const endpointUrl=new URL(gate.endpoint);
-  if(endpointUrl.protocol!=='http:'||endpointUrl.hostname!=='127.0.0.1')return null;
-  const response=await fetch(gate.endpoint+'/mcp/tools',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+gate.token},body:'{}',signal:AbortSignal.timeout(5000)});
-  if(!response.ok)return null;
-  const data=await response.json();
+  const data=await gateCall('mcp/tools',{},{timeoutMs:5000});
   return Array.isArray(data?.tools)?{tools:data.tools}:null;
  }catch{return null;}
 }
@@ -532,10 +535,7 @@ async function ensureSessionMetadata(){
 }
 async function callInProcessMcp(fresh,name,args,signal){
  const timeoutMs=name==='browser_batch'&&Array.isArray(args?.steps)?Math.max(budgets.mcpCallMs+5000,args.steps.length*15000+30000):budgets.mcpCallMs+5000;
- const response=await fetch(fresh.endpoint+'/mcp/call',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+fresh.token},body:JSON.stringify({workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args,workerId,...(name==='browser_task'||name==='browser_resume'?{taskParent}:{})}),signal:signal||AbortSignal.timeout(timeoutMs)});
- const data=await response.json();
- if(!response.ok)throw new Error(data?.error||text('callFailed'));
- return data;
+ return gateCall('mcp/call',{workspaceId:fresh.workspaceId,owner,pid:process.pid,name,arguments:args,workerId,...(name==='browser_task'||name==='browser_resume'?{taskParent}:{})},{token:fresh.token,signal,timeoutMs,failure:'callFailed'});
 }
 // MCP clients can end a call after one minute. Keep one request open to the daemon and
 // let this bridge collect it in short waits, without replaying the task or its writes.

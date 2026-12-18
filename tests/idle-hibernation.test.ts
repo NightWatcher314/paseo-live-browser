@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { TestBrowserManager as BrowserManager } from './manual-action';
 import { defaultRuntimeRoot } from '../server/runtime';
+import { gateFetch } from './gate-client';
 
 async function fixtureServer() {
   const server = createServer((req, res) => {
@@ -87,7 +88,7 @@ test('idle hibernation stops inactive Chrome, preserves tabs, and respects activ
   try {
     await manager.start('ws-idle');
     await manager.action('ws-idle', { kind: 'navigate', url: `${site.origin}/saved-tab` });
-    const meta = JSON.parse(await readFile(manager.metadataPath('ws-idle'), 'utf8')) as { browserPid: number; endpoint: string; token: string };
+    const meta = JSON.parse(await readFile(manager.metadataPath('ws-idle'), 'utf8')) as { browserPid: number; token: string };
     assert.equal(pidAlive(meta.browserPid), true);
 
     // Active viewer keeps session protected past idleTimeoutMs.
@@ -116,8 +117,8 @@ test('idle hibernation stops inactive Chrome, preserves tabs, and respects activ
 
     // Active Agent lease protects session from hibernation.
     await manager.action('ws-idle', { kind: 'mode', mode: 'agent' });
-    const freshMeta = JSON.parse(await readFile(manager.metadataPath('ws-idle'), 'utf8')) as { endpoint: string; token: string };
-    const acq = await fetch(`${freshMeta.endpoint}/acquire`, {
+    const freshMeta = JSON.parse(await readFile(manager.metadataPath('ws-idle'), 'utf8')) as { token: string };
+    const acq = await gateFetch(manager.socketPath, 'acquire', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${freshMeta.token}` },
       body: JSON.stringify({ workspaceId: 'ws-idle', owner: 'test-agent', pid: process.pid, write: false }),
@@ -129,7 +130,7 @@ test('idle hibernation stops inactive Chrome, preserves tabs, and respects activ
     assert.equal(leaseSweep.hibernated, 0, 'Active Agent lease prevents idle hibernation');
     assert.equal((await manager.state('ws-idle')).status, 'running');
 
-    await fetch(`${freshMeta.endpoint}/release`, {
+    await gateFetch(manager.socketPath, 'release', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${freshMeta.token}` },
       body: JSON.stringify({ workspaceId: 'ws-idle', owner: 'test-agent', pid: process.pid, leaseId }),

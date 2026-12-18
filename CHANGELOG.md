@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+升级后浏览器数据随所属 daemon 存放，原有登录状态自动迁移。
+
+- 数据目录默认改为 `$PASEO_HOME/plugin-data/live-browser/browser/`，每个 daemon 各用一份，测试 daemon 不再覆盖正在使用的控制入口、bridge 脚本和 Profile。第一个启动的新版本 daemon 接管旧的 `<运行时目录>/visual/`，并在原路径留下指向新目录的链接，已有 Agent 会话按原命令行重启 MCP 时仍可用。设置了 `PASEO_LIVE_BROWSER_DATA` 时不迁移。
+- 插件控制接口改为数据目录下的 Unix socket `gate.sock`（Windows 用命名管道），不再写 `gate.json` 和启动令牌。路径在插件重载后不变；插件进程退出后，bridge 直接提示重载插件，不再报 `fetch failed`。同一数据目录已有实例在运行时，第二个实例拒绝启动。
+- 外部脚本（例如 homelab-sso）改为连接 `gate.sock` 的 `/profile-cdp`。
+
 - 主会话可以通过 `browser_task` 将网页任务委派给使用 `browser` profile 的临时子 Agent，取回简短结果和关键截图。子 Agent 复用当前工作区的浏览器。手动接管会停止委派，结束后自动归档子 Agent。
 
 ## 1.1.0 - 2026-12-15

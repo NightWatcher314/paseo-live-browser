@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { BrowserActivityLog, activityAction, activityUrl } from '../server/activity';
 import { TestBrowserManager as BrowserManager } from './manual-action';
 import { defaultRuntimeRoot } from '../server/runtime';
+import { gatePost } from './gate-client';
 
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
@@ -49,7 +50,7 @@ test('manual and Agent browser activity remains private, per-workspace, and comp
  async function control(route:string,extra:Record<string,unknown>={}){
   const metadata=JSON.parse(await readFile(manager.metadataPath(workspaceId),'utf8'));
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10_000);
-  try{const response=await fetch(`${metadata.endpoint}/${route}`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${metadata.token}`},body:JSON.stringify({workspaceId,owner:'activity-test-owner',pid:process.pid,...extra}),signal:controller.signal});return {status:response.status,body:await response.json() as Record<string,any>};}
+  try{return await gatePost(manager.socketPath,route,{workspaceId,owner:'activity-test-owner',pid:process.pid,...extra},metadata.token,controller.signal) as {status:number;body:Record<string,any>};}
   finally{clearTimeout(timer);}
  }
  try{

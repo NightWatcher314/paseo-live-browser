@@ -56,14 +56,14 @@ async function fixture(t:TestContext,options:{workspaceDirectory?:boolean;view?:
     if(request.url==='/validate')return answer(200,view);
     return answer(200,{ok:true});
   });
-  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  // The bridge finds the plugin's control socket two levels above session.json.
+  await new Promise<void>(resolve=>server.listen(path.join(root,'gate.sock'),resolve));
   t.after(()=>new Promise<void>(resolve=>{server.closeAllConnections();server.close(()=>resolve());}));
-  const port=(server.address() as {port:number}).port;
   const metadata=path.join(data,'session.json');
   // The bridge trusts session.json only while the Chromium it names runs with this workspace's Profile: a stand-in process.
   const chromium=spawn(process.execPath,['-e','setInterval(()=>{},1<<30)','--',`--user-data-dir=${path.join(data,'profile')}`,'--remote-debugging-address=127.0.0.1'],{stdio:'ignore'});
   t.after(()=>{chromium.kill('SIGKILL');});
-  await writeFile(metadata,JSON.stringify({version:2,workspaceId:'workspace',endpoint:`http://127.0.0.1:${port}`,token:'test-token',cdpEndpoint:'http://127.0.0.1:9',mcpCli:cli,artifactDir:path.join(data,'artifacts'),workspaceDirectory:options.workspaceDirectory===false?null:workspace,browserPid:chromium.pid,epoch:1}));
+  await writeFile(metadata,JSON.stringify({version:2,workspaceId:'workspace',token:'test-token',cdpEndpoint:'http://127.0.0.1:9',mcpCli:cli,artifactDir:path.join(data,'artifacts'),workspaceDirectory:options.workspaceDirectory===false?null:workspace,browserPid:chromium.pid,epoch:1}));
   // A permissive umask for the bridge, as an Agent may have: the files Playwright MCP saves must still be private.
   const umask=process.umask(0o022);
   const child=spawn(process.execPath,[path.join(root,'bridge.mjs'),metadata],{stdio:['pipe','pipe','pipe'],env:{...process.env,LIVE_BROWSER_TEST_SECRET:'must-not-reach-mcp',NODE_OPTIONS:'--no-warnings',PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS:'1',HTTP_PROXY:'http://proxy.invalid:3128',LANG:'C.UTF-8',XDG_CACHE_HOME:path.join(root,'cache')}});
@@ -355,10 +355,9 @@ test('a lazy bridge starts the browser only for a tool call, not for startup pro
   // Stand in for the plugin's control server: record each /ensure and refuse it, so nothing really starts.
   const hits:string[]=[];
   const gate=createServer((request,response)=>{hits.push(request.url??'');response.writeHead(500,{'Content-Type':'application/json'});response.end('{"error":"refused in test"}');});
-  await new Promise<void>(resolve=>gate.listen(0,'127.0.0.1',()=>resolve()));
-  t.after(()=>new Promise<void>(resolve=>gate.close(()=>resolve())));
   await mkdir(path.join(root,'gate','ws'),{recursive:true});
-  await writeFile(path.join(root,'gate','gate.json'),JSON.stringify({endpoint:`http://127.0.0.1:${(gate.address() as {port:number}).port}`,token:'test'}));
+  await new Promise<void>(resolve=>gate.listen(path.join(root,'gate','gate.sock'),()=>resolve()));
+  t.after(()=>new Promise<void>(resolve=>gate.close(()=>resolve())));
   const bridge=spawn(process.execPath,[manager.bridgePath,path.join(root,'gate','ws','session.json'),'--lazy','--workspace','ws'],{stdio:['pipe','pipe','pipe']});
   t.after(async()=>{if(bridge.exitCode===null&&bridge.signalCode===null){bridge.stdin.end();const timer=setTimeout(()=>bridge.kill('SIGKILL'),5000);await once(bridge,'exit');clearTimeout(timer);}});
   let id=0;const pending=new Map<number,(value:any)=>void>();

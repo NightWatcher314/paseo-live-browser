@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { BrowserManager } from '../server/browser-manager';
 import { defaultRuntimeRoot } from '../server/runtime';
+import { gateFetch } from './gate-client';
 
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 async function waitForExit(pid:number){
@@ -26,7 +27,7 @@ test('retiring a workspace stops its Chromium, revokes leases and recovery, and 
     const metadata=JSON.parse(await readFile(manager.metadataPath(workspaceId),'utf8'));
     const profileSentinel=path.join(dataRoot,workspaceId,'profile','retirement-test.txt');
     await writeFile(profileSentinel,'saved profile');
-    const response=await fetch(`${metadata.endpoint}/acquire`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${metadata.token}`},body:JSON.stringify({workspaceId,owner:'retirement-test',pid:process.pid,write:true})});
+    const response=await gateFetch(manager.socketPath,'acquire',{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${metadata.token}`},body:JSON.stringify({workspaceId,owner:'retirement-test',pid:process.pid,write:true})});
     assert.equal(response.status,200);assert.equal((await manager.state(workspaceId)).agentBusy,true);
     const internals=manager as unknown as {sessions:Map<string,{leases:Map<string,unknown>;recoveryTimer?:ReturnType<typeof setTimeout>}>;workspaceDirectories:Map<string,string>};
     const live=internals.sessions.get(workspaceId)!;

@@ -5,7 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import { EventEmitter } from 'node:events';
 import { constants } from 'node:fs';
 import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import { DEFAULT_RUNTIME_SETTINGS, resolveHomeUrl, type BrowserEngine, type Prof
 import { bridgeScript, bridgeMessages } from './bridge-source';
 import { needsManualControl, temporaryHandoff, type Handoff } from './handoff';
 import { BrowserTasks } from './browser-task';
+import { ControlGate, controlSocketPath } from './gate';
 import { maintainArtifacts } from './artifacts';
 import { readPageContent } from './reading';
 import { BrowserActivityLog, type ActivityPage } from './activity';
@@ -27,7 +28,7 @@ import { StreamPacing } from './stream-pacing';
 import { FrameOutbox } from './frame-outbox';
 import { contentRevision, sessionRevision } from './revision';
 import { fitPageWidth } from './page-fit';
-import { browserEngineFromEnv, browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, fullChromiumExecutables, headlessShellExecutable, isHeadlessShellPath, missingChromium, missingRuntime, systemChromeCandidates, type SandboxMode } from './runtime';
+import { browserEngineFromEnv, browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, adoptLegacyData, defaultDataRoot, defaultRuntimeRoot, fullChromiumExecutables, headlessShellExecutable, isHeadlessShellPath, missingChromium, missingRuntime, systemChromeCandidates, type SandboxMode } from './runtime';
 import { BUDGETS, withTimeout, type Budgets } from './budgets';
 import { normalizeNavigationUrl, restorableUrl, withoutCredentials } from './navigation';
 import { ensurePrivateDirectory, readPrivateJson } from './private-files';
@@ -134,10 +135,10 @@ function normalizeProfileName(raw:unknown):string{
 
 export class BrowserManager{
  readonly tasks=new BrowserTasks(this);
- readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly gatePath:string;readonly sharedStatePath:string;readonly profilesDir:string;
+ readonly runtimeRoot:string;readonly dataRoot:string;readonly bridgePath:string;readonly socketPath:string;readonly sharedStatePath:string;readonly profilesDir:string;
  private stopText:()=>void;
  private sessions=new Map<string,LiveSession>();private runtimes=new Map<string,ProfileRuntime>();private runtimeStarts=new Map<string,Promise<ProfileRuntime>>();private runtimeGeneration=0;private ssoHolds=new Map<string,{profileName:string;timer:ReturnType<typeof setTimeout>}>();
- private gate?:Server;private gateEndpoint?:string;private gateStarting?:Promise<void>;private bootstrapToken:Buffer=randomBytes(32);
+ private gate?:ControlGate;private gateStarting?:Promise<void>;private readonly adoptsLegacyData:boolean;
  private retired=new Set<string>();private retiring=new Map<string,Promise<void>>();
  private disposed=false;private runtime?:PlaywrightRuntime;private executableOverride?:string;private engine:BrowserEngine;private profileMode:ProfileMode;private homeUrl:string;
  private idleTimeoutMs:number;private maxConcurrentBrowsers:number;private maintenanceIntervalMs:number;private lastArtifactCleanAt=0;private sweepTask?:Promise<{hibernated:number;evicted:number}>;
@@ -170,8 +171,8 @@ export class BrowserManager{
  constructor(options:BrowserManagerOptions={}){
   this.stopText=onTextChange(()=>{for(const session of this.sessions.values()){session.health=null;void this.writeMetadata(session).catch(()=>{});}});
   this.runtimeRoot=options.runtimeRoot??defaultRuntimeRoot();
-  this.dataRoot=options.dataRoot??(process.env.PASEO_LIVE_BROWSER_DATA||path.join(this.runtimeRoot,'visual'));this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
-  this.gatePath=path.join(this.dataRoot,'gate.json');this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');this.profilesDir=path.join(this.dataRoot,'.profiles');
+  this.dataRoot=options.dataRoot??defaultDataRoot();this.adoptsLegacyData=!options.dataRoot&&!process.env.PASEO_LIVE_BROWSER_DATA;this.bridgePath=path.join(this.dataRoot,'mcp-bridge.mjs');
+  this.socketPath=controlSocketPath(this.dataRoot);this.sharedStatePath=path.join(this.dataRoot,'shared-state.json');this.profilesDir=path.join(this.dataRoot,'.profiles');
   this.executableOverride=options.executablePath??process.env.PASEO_LIVE_BROWSER_EXECUTABLE;
   this.engine=options.engine??browserEngineFromEnv()??'headless-shell';
   this.profileMode=options.profileMode??'shared';
@@ -412,19 +413,18 @@ export class BrowserManager{
  private async atomicPrivate(file:string,content:string):Promise<void>{const directory=path.dirname(file);await ensurePrivateDirectory(directory,directory===this.dataRoot?t('runtime.dataDirectory'):t('runtime.workspaceDirectory'));const tmp=`${file}.${randomUUID()}.tmp`;await writeFile(tmp,content,{mode:0o600});await rename(tmp,file);await chmod(file,0o600);}
  /** session.json: everything the Agent bridge needs, with a token that only works for this workspace's browser. */
  private async writeMetadata(session:LiveSession):Promise<void>{
-  if(!session.cdpEndpoint||!this.gateEndpoint||!session.token)return;
+  if(!session.cdpEndpoint||!this.gate||!session.token)return;
   const profileDir=session.runtime?.profileDir??this.profileDataDir(this.effectiveProfileName(session)===ISOLATED_PROFILE_NAME?DEFAULT_PROFILE_NAME:this.effectiveProfileName(session));
   const inprocessAvailable=await access(path.join(this.runtimeRoot,'node_modules/@playwright/mcp/index.js')).then(()=>true,()=>false);
-  await this.atomicPrivate(this.metadataPath(session.workspaceId),JSON.stringify({version:2,...(inprocessAvailable?{mcpMode:'inprocess'}:{}),text:bridgeMessages(),workspaceId:session.workspaceId,endpoint:this.gateEndpoint,token:session.token.toString('hex'),cdpEndpoint:session.cdpEndpoint,profileDir,mcpCli:path.join(this.runtimeRoot,'node_modules/@playwright/mcp/cli.js'),artifactDir:this.artifactDir(session.workspaceId),workspaceDirectory:this.workspaceDirectories.get(session.workspaceId)??null,browserPid:session.child?.pid,epoch:session.epoch})+'\n');
+  await this.atomicPrivate(this.metadataPath(session.workspaceId),JSON.stringify({version:2,...(inprocessAvailable?{mcpMode:'inprocess'}:{}),text:bridgeMessages(),workspaceId:session.workspaceId,token:session.token.toString('hex'),cdpEndpoint:session.cdpEndpoint,profileDir,mcpCli:path.join(this.runtimeRoot,'node_modules/@playwright/mcp/cli.js'),artifactDir:this.artifactDir(session.workspaceId),workspaceDirectory:this.workspaceDirectories.get(session.workspaceId)??null,browserPid:session.child?.pid,epoch:session.epoch})+'\n');
  }
  private async ensureGate():Promise<void>{
-  if(this.disposed)throw new Error(t('serverError.pluginClosing'));if(this.gateEndpoint)return;if(this.gateStarting)return this.gateStarting;
+  if(this.disposed)throw new Error(t('serverError.pluginClosing'));if(this.gate)return;if(this.gateStarting)return this.gateStarting;
   this.gateStarting=(async()=>{
-   await ensurePrivateDirectory(this.dataRoot,t('runtime.dataDirectory'));await this.atomicPrivate(this.bridgePath,bridgeScript(this.runtimeRoot,this.budgets));
-   const server=createServer((request,response)=>{void this.handleControl(request,response);});this.gate=server;
-   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});});
-   const address=server.address();if(!address||typeof address==='string')throw new Error(t('serverError.controlStartFailed'));this.gateEndpoint=`http://127.0.0.1:${address.port}`;
-   await this.atomicPrivate(this.gatePath,JSON.stringify({version:1,endpoint:this.gateEndpoint,token:this.bootstrapToken.toString('hex'),pid:process.pid})+'\n');
+   if(this.adoptsLegacyData)await adoptLegacyData(this.runtimeRoot,this.dataRoot);
+   await ensurePrivateDirectory(this.dataRoot,t('runtime.dataDirectory'));
+   const gate=new ControlGate(this.socketPath);await gate.start((request,response)=>{void this.handleControl(request,response);});this.gate=gate;
+   await this.atomicPrivate(this.bridgePath,bridgeScript(this.runtimeRoot,this.budgets));
    this.lastArtifactCleanAt=this.now();
    this.maintenanceTimer=setInterval(()=>{
     void this.sweepIdleSessions().catch(()=>{});
@@ -462,17 +462,12 @@ export class BrowserManager{
   for(const session of this.sessions.values())if(session.token&&timingSafeEqual(session.token,given))found=session;
   return found;
  }
- private isBootstrapToken(header:string|undefined):boolean{
-  const match=/^Bearer ([0-9a-f]{64})$/.exec(header??'');if(!match)return false;
-  return timingSafeEqual(this.bootstrapToken,Buffer.from(match[1],'hex'));
- }
  /** Server work behind one control request ends before the bridge stops waiting, so the bridge always gets an answer. */
  private serverWork<T>(operation:Promise<T>):Promise<T>{return withTimeout(operation,this.budgets.controlServerMs,()=>{throw new Error(t('serverError.unresponsive'));});}
  private async handleControl(request:IncomingMessage,response:ServerResponse):Promise<void>{
   const reply=(status:number,value:unknown)=>{if(response.destroyed)return;response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});response.end(JSON.stringify(value));};
   try{
    if(request.method==='POST'&&request.url==='/ensure'){
-    if(!this.isBootstrapToken(request.headers.authorization)){reply(401,{error:t('serverError.unauthorized')});return;}
     let body='';for await(const chunk of request){body+=chunk.toString();if(body.length>32768){reply(413,{error:t('serverError.requestTooLarge')});return;}}
     const input=JSON.parse(body) as ControlInput;
     const workspaceId=safeId(String(input.workspaceId??''));
@@ -480,11 +475,9 @@ export class BrowserManager{
     reply(200,await this.ensureStartedForAgent(workspaceId));return;
    }
    if(request.method==='POST'&&request.url==='/mcp/tools'){
-    if(!this.isBootstrapToken(request.headers.authorization)&&!this.sessionForToken(request.headers.authorization)){reply(401,{error:t('serverError.unauthorized')});return;}
     reply(200,{tools:await getLiveToolCatalog(this.runtimeRoot)});return;
    }
    if(request.method==='POST'&&request.url==='/profile-cdp'){
-    if(!this.isBootstrapToken(request.headers.authorization)){reply(401,{error:t('serverError.unauthorized')});return;}
     let body='';for await(const chunk of request){body+=chunk.toString();if(body.length>32768){reply(413,{error:t('serverError.requestTooLarge')});return;}}
     const input=body?JSON.parse(body) as ControlInput:{};
     const profileName=input.profileName?normalizeProfileName(input.profileName):DEFAULT_PROFILE_NAME;
@@ -500,7 +493,6 @@ export class BrowserManager{
     reply(200,{ok:true,profileName,cdpEndpoint:runtime.cdpEndpoint,wsEndpoint:runtime.wsEndpoint,profileDir:runtime.profileDir,browserPid:runtime.child.pid,holdId});return;
    }
    if(request.method==='POST'&&request.url==='/profile-cdp/release'){
-    if(!this.isBootstrapToken(request.headers.authorization)){reply(401,{error:t('serverError.unauthorized')});return;}
     let body='';for await(const chunk of request){body+=chunk.toString();if(body.length>32768){reply(413,{error:t('serverError.requestTooLarge')});return;}}
     const input=body?JSON.parse(body) as ControlInput:{};
     const hold=input.holdId?this.ssoHolds.get(input.holdId):undefined;
@@ -2458,5 +2450,5 @@ export class BrowserManager{
   // A session that never ran in this process has nothing to stop: writing its state would recreate a removed directory.
   await Promise.allSettled([...this.sessions.values()].filter(session=>session.child||session.starting||session.recoveryTimer||session.status!=='idle').map(async session=>{if(session.recoveryTimer)clearTimeout(session.recoveryTimer);session.stopping=true;await session.starting?.catch(()=>{});await this.stopSession(session,true);}));
   await Promise.allSettled([...this.runtimes.values()].map(runtime=>this.releaseProfileRuntimeIfUnused(runtime)));
-  if(this.gate)await new Promise<void>(resolve=>{this.gate!.close(()=>resolve());this.gate!.closeAllConnections();});this.gate=undefined;this.gateEndpoint=undefined;await unlink(this.gatePath).catch(()=>{});}
+  await this.gate?.close();this.gate=undefined;}
 }

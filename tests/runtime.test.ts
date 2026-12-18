@@ -5,18 +5,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { TestBrowserManager as BrowserManager } from './manual-action';
-import { browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultRuntimeRoot, headlessShellExecutable, inheritedEnvironment, MCP_ENVIRONMENT } from '../server/runtime';
+import { browserProxy, browserSandboxMode, chromiumArguments, chromiumEnvironment, defaultDataRoot, defaultRuntimeRoot, headlessShellExecutable, inheritedEnvironment, MCP_ENVIRONMENT } from '../server/runtime';
 
 test('runtime and data directories default under the home directory and follow their environment variables', () => {
   assert.match(defaultRuntimeRoot({}), /[/\\]\.local[/\\]share[/\\]paseo-live-browser$/);
   assert.equal(defaultRuntimeRoot({ PASEO_LIVE_BROWSER_RUNTIME: '/srv/browser-runtime' }), '/srv/browser-runtime');
   assert.match(defaultRuntimeRoot({ PASEO_LIVE_BROWSER_RUNTIME: '' }), /paseo-live-browser$/);
+  // Browser data belongs to the daemon: each PASEO_HOME has its own.
+  assert.equal(defaultDataRoot({ PASEO_HOME: '/srv/daemon-a' }), path.join('/srv/daemon-a', 'plugin-data', 'live-browser', 'browser'));
+  assert.equal(defaultDataRoot({ PASEO_HOME: '/srv/daemon-a', PASEO_LIVE_BROWSER_DATA: '/srv/browser-data' }), '/srv/browser-data');
   const previous = process.env.PASEO_LIVE_BROWSER_DATA;
   try {
-    process.env.PASEO_LIVE_BROWSER_DATA = '';
-    assert.equal(new BrowserManager({ runtimeRoot: '/srv/browser-runtime' }).dataRoot, path.join('/srv/browser-runtime', 'visual'));
     process.env.PASEO_LIVE_BROWSER_DATA = '/srv/browser-data';
-    assert.equal(new BrowserManager({ runtimeRoot: '/srv/browser-runtime' }).bridgePath, path.join('/srv/browser-data', 'mcp-bridge.mjs'));
+    const manager = new BrowserManager({ runtimeRoot: '/srv/browser-runtime' });
+    assert.equal(manager.bridgePath, path.join('/srv/browser-data', 'mcp-bridge.mjs'));
+    assert.equal(manager.socketPath, path.join('/srv/browser-data', 'gate.sock'));
   } finally { if (previous === undefined) delete process.env.PASEO_LIVE_BROWSER_DATA; else process.env.PASEO_LIVE_BROWSER_DATA = previous; }
 });
 
@@ -63,6 +66,8 @@ test('a host without the prepared runtime gets setup guidance instead of a modul
     const diagnostics = await manager.diagnostics('missing-runtime');
     assert.equal(diagnostics.checks.find(check => check.name === 'Agent 工具')?.status, 'warning');
     assert.equal(diagnostics.checks.find(check => check.name === '网络与代理')?.status, 'ok');
+    // One data directory has one owner at a time: the first manager hands it over before the second starts.
+    await manager.close();
     const configured = new BrowserManager({ dataRoot, runtimeRoot, executablePath: path.join(runtimeRoot, 'missing-chrome') });
     try { await assert.rejects(configured.start('missing-executable'), /PASEO_LIVE_BROWSER_EXECUTABLE/); }
     finally { await configured.close(); }

@@ -7,6 +7,7 @@ import { chromium, type Browser } from 'playwright-core';
 import { BrowserManager } from '../server/browser-manager';
 import { assertManualTarget, needsManualTarget } from '../server/manual-target';
 import type { BrowserAction, BrowserTarget } from '../shared/browser';
+import { gatePost } from './gate-client';
 
 const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 async function fixture(t:TestContext,now?:()=>number){
@@ -60,7 +61,7 @@ test('confirm and prompt wait for explicit responses; dialogs bypass a suspended
  const clicked=await act({kind:'click',x:80,y:50});assert.equal(clicked.dialog?.type,'confirm');assert.equal(clicked.dialog?.message,'确认提交？');
  assert.equal((await manager.frame('workspace')).frame,null,'dialog snapshots return promptly with no attempted screenshot');
  await act({kind:'mode',mode:'agent'});await assert.rejects(act({kind:'handleDialog',dialogId:clicked.dialog!.id,accept:true}),/手动接管/);
- const response=await fetch(metadata.endpoint+'/dialog',{method:'POST',headers:{authorization:'Bearer '+metadata.token,'content-type':'application/json'},body:JSON.stringify({workspaceId:'workspace',owner:'dialog-agent',pid:process.pid,accept:true})});assert.equal(response.status,200);await response.json();
+ const response=await gatePost(manager.socketPath,'dialog',{workspaceId:'workspace',owner:'dialog-agent',pid:process.pid,accept:true},metadata.token);assert.equal(response.status,200);
  await delay(100);assert.equal(await page.evaluate('window.answer'),true);assert.equal((await manager.state('workspace')).activity?.find(item=>item.action==='处理网页对话框')?.source,'agent');
  await act({kind:'mode',mode:'manual'});await page.setContent('<button style="width:200px;height:100px" onclick="window.answer=prompt(\'输入备注\',\'默认\')">输入</button>');
  const prompting=await act({kind:'click',x:80,y:50});assert.equal(prompting.dialog?.defaultValue,'默认');await act({kind:'handleDialog',dialogId:prompting.dialog!.id,accept:true,promptText:'收到'});await delay(100);assert.equal(await page.evaluate('window.answer'),'收到');

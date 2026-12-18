@@ -47,7 +47,7 @@ What the Agent reads, including every open tab's full address, enters its model 
 
 ## Data on the host
 
-Each workspace keeps its data in `~/.local/share/paseo-live-browser/visual/<workspace id>/` or under `PASEO_LIVE_BROWSER_DATA`, in real directories of the daemon user set to 0700.
+Each daemon keeps its browser data in `$PASEO_HOME/plugin-data/live-browser/browser/` or under `PASEO_LIVE_BROWSER_DATA`, with one folder per workspace, all real directories of the daemon user set to 0700. The data directory also holds the bridge script and `gate.sock`, the control socket agents reach the plugin through. Data that earlier versions shared in `~/.local/share/paseo-live-browser/visual/` moves to the first daemon that starts the new version.
 
 - `profile/`: cookies, logins, history and cache.
 - `state.json`: mode, size, settings and tab addresses for restoring, without credentials, fragments or parameters whose names look one-time (a heuristic).

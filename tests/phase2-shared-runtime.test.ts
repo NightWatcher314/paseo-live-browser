@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { TestBrowserManager as BrowserManager } from './manual-action';
 import { defaultRuntimeRoot } from '../server/runtime';
+import { gateFetch } from './gate-client';
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -233,11 +234,10 @@ test('Phase 2: /profile-cdp hold starts ProfileRuntime for SSO, keeps it alive a
   });
 
   await manager.prepareBridge();
-  const gate = JSON.parse(await readFile(path.join(dataRoot, 'gate.json'), 'utf8')) as { endpoint: string; token: string };
 
-  const acquireRes = await fetch(`${gate.endpoint}/profile-cdp`, {
+  const acquireRes = await gateFetch(manager.socketPath, 'profile-cdp', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ profileName: 'default', ttlMs: 30_000 }),
   });
   assert.equal(acquireRes.status, 200);
@@ -271,18 +271,18 @@ test('Phase 2: /profile-cdp hold starts ProfileRuntime for SSO, keeps it alive a
   process.kill(acquired.browserPid, 0); // still alive because hold is active
 
   // Releasing the hold stops Chromium cleanly when no workspace remains.
-  const releaseRes = await fetch(`${gate.endpoint}/profile-cdp/release`, {
+  const releaseRes = await gateFetch(manager.socketPath, 'profile-cdp/release', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ holdId: acquired.holdId }),
   });
   assert.equal(releaseRes.status, 200);
   await waitForExit(acquired.browserPid);
 
   // Acquiring a fresh hold after full Chromium exit must still see the persistent cookie!
-  const acquireRes2 = await fetch(`${gate.endpoint}/profile-cdp`, {
+  const acquireRes2 = await gateFetch(manager.socketPath, 'profile-cdp', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ profileName: 'default' }),
   });
   assert.equal(acquireRes2.status, 200);
@@ -290,9 +290,9 @@ test('Phase 2: /profile-cdp hold starts ProfileRuntime for SSO, keeps it alive a
   const cdpBrowser2 = await chromium.connectOverCDP(acquired2.wsEndpoint, { timeout: 15_000 });
   const persisted = await cdpBrowser2.contexts()[0].cookies(['https://auth.example.test']);
   await cdpBrowser2.close();
-  await fetch(`${gate.endpoint}/profile-cdp/release`, {
+  await gateFetch(manager.socketPath, 'profile-cdp/release', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${gate.token}` },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ holdId: acquired2.holdId }),
   });
   await waitForExit(acquired2.browserPid);

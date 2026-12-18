@@ -10,15 +10,16 @@ import { TestBrowserManager as BrowserManager } from './manual-action';
 import { defaultRuntimeRoot } from '../server/runtime';
 import { maintainArtifacts } from '../server/artifacts';
 import type { BrowserSession, BrowserSettings } from '../shared/browser';
+import { gateFetch } from './gate-client';
 
 // These tests use dedicated temporary profiles and a synthetic loopback website.
 // No Paseo daemon, installed plugin, real account, or existing browser is touched.
 const runtimeRoot = defaultRuntimeRoot();
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-type Metadata = { endpoint:string; token:string; cdpEndpoint:string; browserPid:number; epoch:number; artifactDir:string };
+type Metadata = { socket:string; token:string; cdpEndpoint:string; browserPid:number; epoch:number; artifactDir:string };
 
 async function metadata(manager:BrowserManager, workspaceId:string):Promise<Metadata> {
-  return JSON.parse(await readFile(manager.metadataPath(workspaceId), 'utf8')) as Metadata;
+  return { ...JSON.parse(await readFile(manager.metadataPath(workspaceId), 'utf8')), socket:manager.socketPath };
 }
 
 // A recovery removes session.json with the old browser and writes the new browser's only after it reports running, so a read
@@ -80,7 +81,7 @@ async function control(manager:BrowserManager, workspaceId:string, route:string,
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),5_000);
   try {
-    const response=await fetch(`${value.endpoint}/${route}`, {
+    const response=await gateFetch(value.socket, route, {
       method:'POST', headers:{'content-type':'application/json', authorization:`Bearer ${value.token}`},
       body:JSON.stringify({workspaceId, owner:'v2-isolated-test', pid:process.pid, ...extra}),
       signal:controller.signal,

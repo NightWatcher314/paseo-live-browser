@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { TestBrowserManager as BrowserManager } from './manual-action';
 import { normalizeNavigationUrl } from '../server/browser-manager';
+import { gatePost } from './gate-client';
 
 test('navigation permits websites and rejects local files, code and embedded passwords',()=>{
   assert.equal(normalizeNavigationUrl('example.com'),'https://example.com/');
@@ -83,8 +84,8 @@ test('real shared browser: frames, MCP writes, manual takeover, tab selection an
     assert.equal((await manager.state('test-main')).title,'Shared MCP proof');
     const metadata=JSON.parse(await readFile(manager.metadataPath('test-main'),'utf8'));
     const control=async(route:string,body:Record<string,unknown>)=>{
-      const r=await fetch(metadata.endpoint+'/'+route,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+metadata.token},body:JSON.stringify({workspaceId:'test-main',owner:'test-owner',pid:process.pid,...body})});
-      assert.equal(r.status,200);return r.json() as Promise<any>;
+      const r=await gatePost(manager.socketPath,route,{workspaceId:'test-main',owner:'test-owner',pid:process.pid,...body},metadata.token);
+      assert.equal(r.status,200);return r.body;
     };
     const lease=await control('acquire',{write:true});
     await manager.action('test-main',{kind:'mode',mode:'manual'});

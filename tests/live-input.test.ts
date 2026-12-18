@@ -9,6 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { BrowserManager } from '../server/browser-manager';
 import { droppedMessage, nextInputSeq, settleBatch, splitText } from '../client/input-queue';
 import type { BrowserInputEvent, BrowserTarget } from '../shared/browser';
+import { gateFetch } from './gate-client';
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const FORM = '<!doctype html><meta name="viewport" content="width=device-width"><form onsubmit="event.preventDefault();window.submitted=document.getElementById(\'q\').value"><input id="q" autocomplete="off" style="position:absolute;left:0;top:0;width:600px;height:80px;font-size:30px"></form>';
@@ -155,8 +156,8 @@ test('live input never lands on another page: tab switch, new document, Agent, d
   assert.equal(await value(), 'kept+phone+more');
   // An Agent read waits for nothing to change: "busy", retry. An Agent turn (handing over) ends the stream.
   seen = await picture();
-  const acquire = async (write: boolean) => (await fetch(`${metadata.endpoint}/acquire`, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: `agent-${write}`, pid: process.pid, write }) })).json() as Promise<{ leaseId: string }>;
-  const release = async (owner: string, leaseId: string) => (await fetch(`${metadata.endpoint}/release`, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner, pid: process.pid, leaseId }) })).json();
+  const acquire = async (write: boolean) => (await gateFetch(manager.socketPath, 'acquire', { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: `agent-${write}`, pid: process.pid, write }) })).json() as Promise<{ leaseId: string }>;
+  const release = async (owner: string, leaseId: string) => (await gateFetch(manager.socketPath, 'release', { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner, pid: process.pid, leaseId }) })).json();
   const read = await acquire(false);
   assert.equal((await send(seen, [{ kind: 'text', text: 'x' }], 'phone')).status, 'busy');
   await release('agent-false', read.leaseId);
@@ -204,7 +205,7 @@ test('from Agent mode one navigation hands over, waits for the Agent step, and r
   await manager.action('workspace', { kind: 'navigate', url: `${base}/first` }, await target());
   await manager.action('workspace', { kind: 'navigate', url: `${base}/second` }, await target());
   await manager.action('workspace', { kind: 'mode', mode: 'agent' });
-  const control = (route: string, body: Record<string, unknown>) => fetch(`${metadata.endpoint}${route}`, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: 'agent', pid: process.pid, ...body }) }).then(response => response.json()) as Promise<{ leaseId: string }>;
+  const control = (route: string, body: Record<string, unknown>) => gateFetch(manager.socketPath, route, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: 'agent', pid: process.pid, ...body }) }).then(response => response.json()) as Promise<{ leaseId: string }>;
   // The Agent is mid-step: the takeover switches to manual at once and goes back once the step ends.
   let lease = await control('/acquire', { write: true });
   const seen = await target();
@@ -302,7 +303,7 @@ test('a takeover confirmed on one document refuses after the tab loads another, 
   await assert.rejects(manager.action('workspace', { kind: 'takeover', then: { kind: 'reload' } }, legacy), /确认之前页面已经变化/);
   // The Agent working on the same page (a write step starts and ends) does not void a confirmation for that page.
   const onPage = await currentTarget(manager);
-  const control = (route: string, body: Record<string, unknown>) => fetch(`${metadata.endpoint}${route}`, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: 'agent', pid: process.pid, ...body }) }).then(response => response.json()) as Promise<{ leaseId: string }>;
+  const control = (route: string, body: Record<string, unknown>) => gateFetch(manager.socketPath, route, { method: 'POST', headers: { authorization: `Bearer ${metadata.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: 'workspace', owner: 'agent', pid: process.pid, ...body }) }).then(response => response.json()) as Promise<{ leaseId: string }>;
   const step = await control('/acquire', { write: true });await control('/release', { leaseId: step.leaseId });
   assert.notEqual((await currentTarget(manager)).inputScope, onPage.inputScope, 'the Agent step ended live input');
   await page.evaluate("window.reloadSentinel='before-reload'");
