@@ -88,9 +88,9 @@ test('retirement cancels a slow startup before it can spawn after the bounded sh
   const manager=new BrowserManager({dataRoot,runtimeRoot:path.join(dataRoot,'runtime'),profileMode:'isolated'}),workspaceId='starting-workspace';
   let entered!:()=>void,release!:()=>void,launches=0;
   const waiting=new Promise<void>(resolve=>{entered=resolve;}),held=new Promise<void>(resolve=>{release=resolve;});
-  const internals=manager as unknown as {executable:()=>Promise<string>;launchChromium:()=>Promise<never>;sessions:Map<string,unknown>;workspaceDirectories:Map<string,string>};
+  const internals=manager as unknown as {executable:()=>Promise<string>;runtimes:{launchChromium:()=>Promise<never>};sessions:Map<string,unknown>;workspaceDirectories:Map<string,string>};
   internals.executable=async()=>{entered();await held;return '/unused/chromium';};
-  internals.launchChromium=async()=>{launches++;throw new Error('a retired browser must never reach spawn');};
+  internals.runtimes.launchChromium=async()=>{launches++;throw new Error('a retired browser must never reach spawn');};
   let startup:Promise<unknown>|undefined;
   try{
     manager.setWorkspaceDirectory(workspaceId,dataRoot);

@@ -226,7 +226,7 @@ test('archive verification checks selected orphans without loading a session and
   const root=await mkdtemp(join(tmpdir(),'live-browser-archive-'));
   const manager=new BrowserManager({runtimeRoot:root,dataRoot:join(root,'data')});
   const checked:string[]=[];
-  manager['ownedProcessId']=async(id:string)=>{
+  manager['orphans'].ownedProcessId=async(id:string)=>{
     checked.push(id);
     manager['session']('concurrent').status='starting';
     return id==='survivor'?42:null;
