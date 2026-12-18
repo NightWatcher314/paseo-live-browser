@@ -97,19 +97,24 @@ test('a bridge started through the old linked data path still recognizes the run
   const runtimeRoot = path.join(root, 'runtime'), dataRoot = path.join(root, 'home', 'browser');
   await mkdir(path.join(runtimeRoot, 'visual'), { recursive: true });
   assert.equal(await adoptLegacyData(runtimeRoot, dataRoot), true);
+  // t.after hooks run in registration order, after the directory removal: stop Chromium and the bridge here.
   const manager = new BrowserManager({ dataRoot });
-  t.after(() => manager.close());
-  await manager.start('ws');
   const legacy = path.join(runtimeRoot, 'visual');
-  const bridge = spawn(process.execPath, [path.join(legacy, 'mcp-bridge.mjs'), path.join(legacy, 'ws', 'session.json'), '--lazy', '--workspace', 'ws'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  t.after(async () => { if (bridge.exitCode === null) { bridge.stdin.end(); await once(bridge, 'exit'); } });
-  const replies = createInterface({ input: bridge.stdout });
-  const ask = (id: number, method: string, params: unknown) => new Promise<any>(resolve => {
-    const listener = (line: string) => { const message = JSON.parse(line); if (message.id === id) { replies.off('line', listener); resolve(message); } };
-    replies.on('line', listener);
-    bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-  });
-  await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-  const call = await ask(2, 'tools/call', { name: 'browser_diagnostics', arguments: {} });
-  assert.notEqual(call.result?.isError, true, JSON.stringify(call).slice(0, 400));
+  let bridge: ReturnType<typeof spawn> | undefined;
+  try {
+    await manager.start('ws');
+    bridge = spawn(process.execPath, [path.join(legacy, 'mcp-bridge.mjs'), path.join(legacy, 'ws', 'session.json'), '--lazy', '--workspace', 'ws'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const replies = createInterface({ input: bridge.stdout! });
+    const ask = (id: number, method: string, params: unknown) => new Promise<any>(resolve => {
+      const listener = (line: string) => { const message = JSON.parse(line); if (message.id === id) { replies.off('line', listener); resolve(message); } };
+      replies.on('line', listener);
+      bridge!.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const call = await ask(2, 'tools/call', { name: 'browser_diagnostics', arguments: {} });
+    assert.notEqual(call.result?.isError, true, JSON.stringify(call).slice(0, 400));
+  } finally {
+    if (bridge && bridge.exitCode === null) { bridge.stdin!.end(); await once(bridge, 'exit'); }
+    await manager.close();
+  }
 });
