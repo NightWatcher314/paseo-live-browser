@@ -144,3 +144,41 @@ test('deleting a running orphan stops its Chromium first', {timeout:60_000},asyn
     await assert.rejects(access(path.join(dataRoot,'running-orphan')));
   }finally{await manager.close();await rm(dataRoot,{recursive:true,force:true});}
 });
+
+test('archiving a workspace that never had a browser leaves no folder behind', async t => {
+  const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-retire-untouched-'));
+  t.after(()=>rm(dataRoot,{recursive:true,force:true}));
+  const manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+  try{
+    await manager.state('never-used');
+    await manager.retireWorkspace('never-used');
+    await assert.rejects(access(path.join(dataRoot,'never-used')),{code:'ENOENT'});
+  }finally{await manager.close();}
+});
+
+test('restoring removes folders that hold only a new session\'s state and keeps every other folder', async t => {
+  const dataRoot=await mkdtemp(path.join(tmpdir(),'browser-fresh-folders-'));
+  t.after(()=>rm(dataRoot,{recursive:true,force:true}));
+  const fresh={version:2,desiredRunning:false,mode:'manual',width:1120,height:720,devicePreset:'custom',tabs:[],settings:{autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48},recoveryCount:0,lastRecoveredAt:null,lastFailure:null,recoveryAttempts:[],label:'Archived task'};
+  const folders:Record<string,{state:unknown;extra?:string}>={
+    'fresh-a':{state:fresh},
+    'fresh-b':{state:{...fresh,label:null}},
+    'with-tabs':{state:{...fresh,tabs:[{url:'https://example.com/',demo:false,pinned:false,active:true}]}},
+    'agent-mode':{state:{...fresh,mode:'agent'}},
+    'more-tabs':{state:{...fresh,settings:{...fresh.settings,maxTabs:5}}},
+    'named-profile':{state:{...fresh,profileName:'work'}},
+    'has-artifacts':{state:fresh,extra:'artifacts'},
+  };
+  for(const [name,{state,extra}] of Object.entries(folders)){
+    await mkdir(path.join(dataRoot,name),{mode:0o700});
+    await writeFile(path.join(dataRoot,name,'state.json'),JSON.stringify(state),{mode:0o600});
+    if(extra)await mkdir(path.join(dataRoot,name,extra));
+  }
+  const manager=new BrowserManager({dataRoot,runtimeRoot:defaultRuntimeRoot()});
+  try{
+    await manager.restore(Object.keys(folders));
+    const exists=(name:string)=>access(path.join(dataRoot,name)).then(()=>true,()=>false);
+    for(const name of ['fresh-a','fresh-b'])assert.equal(await exists(name),false,`${name} is removed`);
+    for(const name of ['with-tabs','agent-mode','more-tabs','named-profile','has-artifacts'])assert.equal(await exists(name),true,`${name} stays`);
+  }finally{await manager.close();}
+});

@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { constants } from 'node:fs';
-import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -98,6 +98,14 @@ const BLANK_PAGE='<!doctype html><meta name="viewport" content="width=device-wid
 export type BrowserManagerOptions={runtimeRoot?:string;dataRoot?:string;executablePath?:string;engine?:BrowserEngine;profileMode?:ProfileMode;homeUrl?:string;idleTimeoutMs?:number;maxConcurrentBrowsers?:number;maintenanceIntervalMs?:number;budgets?:Partial<Budgets>;now?:()=>number;powershell?:PowerShell};
 export type BrowserDiagnostics={session:BrowserSession;checks:{name:string;status:'ok'|'warning'|'error';detail:string}[];health:BrowserHealth};
 const DEFAULT_SETTINGS:BrowserSettings={autoRecover:true,maxTabs:20,maxArtifactMB:256,artifactMaxAgeHours:48};
+/** Saved state equal to what a new session starts with: no tabs, not running, default mode, size, settings and Profile. */
+export function isFreshState(saved:Partial<SavedState>):boolean{
+ const settings=saved.settings as Record<string,unknown>|undefined;
+ return saved.version===2&&saved.desiredRunning===false&&Array.isArray(saved.tabs)&&saved.tabs.length===0&&saved.mode==='manual'
+  &&saved.width===1120&&saved.height===720&&(saved.devicePreset===undefined||saved.devicePreset==='custom')
+  &&!!settings&&Object.keys(settings).length===Object.keys(DEFAULT_SETTINGS).length&&Object.entries(DEFAULT_SETTINGS).every(([key,value])=>settings[key]===value)
+  &&!saved.recoveryCount&&saved.lastFailure==null&&saved.profileName===undefined&&!saved.forkedFrom;
+}
 const FRAME_QUALITY:Record<BrowserFrameQuality,{quality:number;cache:number}>={smooth:{quality:55,cache:80},balanced:{quality:75,cache:120},sharp:{quality:90,cache:180}};
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 /** How long a dialog seen by the dialog watch waits for Playwright's own report, and at most for pages still being tracked, before the watch's is shown (watchedDialogOpened). */
@@ -1318,6 +1326,7 @@ export class BrowserManager{
  async restore(validWorkspaceIds:string[]):Promise<void>{
   if(this.disposed)return;if(this.restoring)return this.restoring;const allowed=new Set(validWorkspaceIds.filter(id=>/^[A-Za-z0-9_-]{1,120}$/.test(id)));
   this.restoring=(async()=>{let entries;try{entries=await readdir(this.dataRoot,{withFileTypes:true});}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
+   await this.removeFreshFolders(entries.filter(entry=>entry.isDirectory()&&!entry.isSymbolicLink()).map(entry=>entry.name));
    for(const entry of entries){if(this.disposed)break;if(!entry.isDirectory()||entry.isSymbolicLink()||!allowed.has(entry.name)||this.retired.has(entry.name))continue;const session=this.session(entry.name);await this.load(session);
     // A session.json left by a crash, a kill or a reboot names ports anyone may hold now: it goes before an Agent bridge can
     // use it. Kept only while its recorded Chromium still runs (a killed plugin's orphan, stopped by archiving or orphan cleanup).
@@ -1331,6 +1340,22 @@ export class BrowserManager{
     session.recoveryAttempts=session.recoveryAttempts.filter(time=>Date.now()-time<300_000);
    }
   })();try{await this.restoring;}finally{this.restoring=undefined;}
+ }
+ /**
+  * A workspace folder that holds only the state a new session starts with changes nothing when it goes. Up to 1.2 archiving
+  * wrote one for every archived workspace, also those that never had a browser.
+  */
+ private async removeFreshFolders(names:string[]):Promise<void>{
+  for(const name of names){
+   if(this.disposed)return;if(!/^[A-Za-z0-9_-]{1,120}$/.test(name)||this.sessions.has(name))continue;
+   const folder=path.join(this.dataRoot,name);
+   const contents=await readdir(folder).catch(()=>null);if(contents?.length!==1||contents[0]!=='state.json')continue;
+   const saved=await readPrivateJson(path.join(folder,'state.json'),1_048_576).catch(()=>null) as Partial<SavedState>|null;
+   if(!saved||!isFreshState(saved)||this.sessions.has(name))continue;
+   await unlink(path.join(folder,'state.json')).catch(()=>{});
+   // A session that started meanwhile writes its state again; the folder then stays.
+   await rmdir(folder).catch(()=>{});
+  }
  }
  async start(workspaceId:string):Promise<BrowserSession>{
   const requireActive=()=>{if(this.disposed)throw new Error(t('serverError.pluginClosing'));if(this.retired.has(workspaceId))throw new Error(t('serverError.workspaceArchived'));};
@@ -2367,9 +2392,11 @@ export class BrowserManager{
   const session=this.session(workspaceId,true);this.retired.add(workspaceId);
   const operation=(async()=>{
    await this.load(session);const orphanPid=session.child?null:await this.ownedProcessId(workspaceId);
+   // A workspace that never had a browser leaves nothing behind: stopping would write a state file for it.
+   const untouched=!orphanPid&&!session.child&&!session.starting&&!session.recoveryTimer&&session.status==='idle'&&!await lstat(this.statePath(workspaceId)).then(()=>true,()=>false);
    session.desiredRunning=false;session.stopping=true;session.token=null;session.leases.clear();
    if(orphanPid)await this.stopOwnedProcess(workspaceId,orphanPid);
-   await this.stopSession(session,false);
+   if(!untouched)await this.stopSession(session,false);
    await withTimeout(session.starting?.catch(()=>{})??Promise.resolve(),5000,()=>undefined);
    await session.artifactTask?.catch(()=>{});await session.persistTail;
    this.sessions.delete(workspaceId);this.workspaceDirectories.delete(workspaceId);
