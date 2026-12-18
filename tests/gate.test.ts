@@ -91,3 +91,25 @@ test('the shared data of earlier versions moves to the first daemon that starts 
   // A second daemon finds no directory left to adopt and starts with its own.
   assert.equal(await adoptLegacyData(runtimeRoot, path.join(root, 'other-home', 'browser')), false);
 });
+
+test('a bridge started through the old linked data path still recognizes the running browser', { timeout: 60_000 }, async t => {
+  const root = await temporary(t, 'lb-gate-link-');
+  const runtimeRoot = path.join(root, 'runtime'), dataRoot = path.join(root, 'home', 'browser');
+  await mkdir(path.join(runtimeRoot, 'visual'), { recursive: true });
+  assert.equal(await adoptLegacyData(runtimeRoot, dataRoot), true);
+  const manager = new BrowserManager({ dataRoot });
+  t.after(() => manager.close());
+  await manager.start('ws');
+  const legacy = path.join(runtimeRoot, 'visual');
+  const bridge = spawn(process.execPath, [path.join(legacy, 'mcp-bridge.mjs'), path.join(legacy, 'ws', 'session.json'), '--lazy', '--workspace', 'ws'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(async () => { if (bridge.exitCode === null) { bridge.stdin.end(); await once(bridge, 'exit'); } });
+  const replies = createInterface({ input: bridge.stdout });
+  const ask = (id: number, method: string, params: unknown) => new Promise<any>(resolve => {
+    const listener = (line: string) => { const message = JSON.parse(line); if (message.id === id) { replies.off('line', listener); resolve(message); } };
+    replies.on('line', listener);
+    bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  const call = await ask(2, 'tools/call', { name: 'browser_diagnostics', arguments: {} });
+  assert.notEqual(call.result?.isError, true, JSON.stringify(call).slice(0, 400));
+});

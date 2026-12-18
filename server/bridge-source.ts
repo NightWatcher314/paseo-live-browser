@@ -62,7 +62,7 @@ export const bridgeMessages=()=>({
 
 export const bridgeSource = String.raw`import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {constants} from 'node:fs';
+import {constants,realpathSync} from 'node:fs';
 import {lstat,open,readFile,realpath,stat} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -77,6 +77,8 @@ function text(id,params={}){return (messages[id]||id).replace(/\{([A-Za-z_][A-Za
 const metadataPath=process.argv[2];
 // The plugin's control socket for its data directory, two levels above this workspace's session.json (server/gate.ts).
 const dataRoot=resolve(dirname(dirname(metadataPath)));
+// Started through a linked path (the pre-1.2 <runtime>/visual), the plugin names Profiles by the real one.
+const realDataRoot=(()=>{try{return realpathSync(dataRoot);}catch{return dataRoot;}})();
 const gateSocket=process.platform==='win32'?'\\\\.\\pipe\\paseo-live-browser-'+createHash('sha256').update(dataRoot).digest('hex').slice(0,24):join(dataRoot,'gate.sock');
 if(!metadataPath) throw new Error(text('metadataRequired'));
 const cliArgs=process.argv.slice(3);
@@ -153,7 +155,7 @@ let confirmedBrowser={session:'',at:0};
 function windowsArguments(commandLine){return (commandLine.match(/(?:[^" \t\r\n]+|"[^"]*")+/g)||[]).map(argument=>argument.replace(/"/g,''));}
 function expectedProfileDir(value){
  if(typeof value?.profileDir==='string'&&isAbsolute(value.profileDir)){
-  if(inside(dataRoot,value.profileDir))return value.profileDir;
+  if(inside(dataRoot,value.profileDir)||inside(realDataRoot,value.profileDir))return value.profileDir;
  }
  return join(dirname(metadataPath),'profile');
 }
