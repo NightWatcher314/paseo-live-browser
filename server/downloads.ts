@@ -1,5 +1,5 @@
 import { t } from '../shared/text';
-import { copyFile, lstat, mkdir, readdir, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserActivity } from '../shared/browser';
 import type { BrowserDownload } from './browser-types';
@@ -53,11 +53,15 @@ export class Downloads{
     if(!wsDir||!path.isAbsolute(wsDir))throw new Error(t('bridge.workspaceMissing'));
     const rel=(typeof input.destRelativePath==='string'&&input.destRelativePath.trim())?input.destRelativePath.trim():path.join('downloads',name);
     if(path.isAbsolute(rel))throw new Error('Destination path must be relative to the workspace directory.');
-    const resolvedWs=path.resolve(wsDir);
+    const resolvedWs=await realpath(wsDir);
+    const inside=(file:string)=>file!==resolvedWs&&file.startsWith(`${resolvedWs}${path.sep}`);
     const dest=path.resolve(resolvedWs,rel);
-    if(dest!==resolvedWs&&!dest.startsWith(`${resolvedWs}${path.sep}`))throw new Error('Destination path escapes workspace directory.');
+    if(!inside(dest))throw new Error('Destination path escapes workspace directory.');
     await mkdir(path.dirname(dest),{recursive:true});
-    await copyFile(src,dest);
+    // A linked folder inside the workspace may lead outside it, as for uploads: check where the copy really lands.
+    const target=path.join(await realpath(path.dirname(dest)),path.basename(dest));
+    if(!inside(target)||(await lstat(target).catch(()=>null))?.isSymbolicLink())throw new Error('Destination path escapes workspace directory.');
+    await copyFile(src,target);
     await finishActivity(session,activityId,false,session.activeId);
     return {ok:true,copiedTo:dest,size:info.size};
    }

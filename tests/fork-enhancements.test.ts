@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -681,6 +681,15 @@ test('browser_downloads manages workspace downloads safely and IndexedDB restore
     assert.equal(await readFile(path.join(workDir, 'downloads', 'report.csv'), 'utf8'), 'col1,col2\n1,2\n');
 
     await assert.rejects(() => manager.manageDownloads('dl-ws', { action: 'copy_to_workspace', filename: 'report.csv', destRelativePath: '../../escape.csv' }, 'agent'));
+    // A linked folder inside the workspace that leads outside it, and a link where the copy would go.
+    const outside = await mkdtemp(path.join(tmpdir(), 'lb-dl-outside-'));
+    try {
+      await symlink(outside, path.join(workDir, 'linked'));
+      await assert.rejects(() => manager.manageDownloads('dl-ws', { action: 'copy_to_workspace', filename: 'report.csv', destRelativePath: 'linked/escape.csv' }, 'agent'), /escapes workspace/);
+      await symlink(path.join(outside, 'target.csv'), path.join(workDir, 'link.csv'));
+      await assert.rejects(() => manager.manageDownloads('dl-ws', { action: 'copy_to_workspace', filename: 'report.csv', destRelativePath: 'link.csv' }, 'agent'), /escapes workspace/);
+      assert.deepEqual(await readdir(outside), []);
+    } finally { await rm(outside, { recursive: true, force: true }); }
     const cleared = await manager.manageDownloads('dl-ws', { action: 'clear' }, 'agent');
     assert.equal(cleared.removed, 1);
 
