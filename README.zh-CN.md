@@ -215,8 +215,8 @@ Paseo 自带的浏览器工具不会被当成操作者。使用同一 Profile �
 关联的 Agent 已关闭（未载入）时仍然算作可用，打开时由 Paseo 自动载入，不会再建一个新的；重新连接时优先复用已保存的
 那个 Agent。只有已归档或已不存在的 Agent 才会被替换。暂时无法查询 Agent 状态时会提示重试，不会把连接失败当作已归档并直接创建替代 Agent。
 
-`live_browser` 是通过一个小 bridge 连接到这个浏览器的 Playwright MCP。bridge 由插件按自己的源码（`server/bridge-source.ts`）
-写入数据目录，Agent 用 daemon 的 Node.js 运行它：
+`live_browser` 是通过一个小 bridge 连接到这个浏览器的 Playwright MCP。bridge 的源码在 `server/bridge/`，打包成
+`server/generated/bridge.txt`（改动后运行 `npm run build:bridge`），插件把它连同配置写入数据目录，Agent 用 daemon 的 Node.js 运行它：
 
 - 只提供一份固定清单里的 Playwright MCP 0.0.82 工具，清单外的工具（包括以后版本新增的）一律拒绝。
   只读：快照、查找、等待、截图、控制台、网络请求列表与响应；写操作：导航、后退、点击、输入、填写表单、按键、选择、悬停、拖动、

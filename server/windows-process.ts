@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 
 /**
  * Windows has no /proc, so whether a recorded browser process is the plugin's own Chromium is asked of PowerShell. The MCP
- * bridge (bridge-source.ts) carries the same script and the same argument rule in its own source; tests keep the two equal.
+ * bridge (server/bridge/) bundles this module, so both run the same script and the same argument rule.
  */
 
 /** Prints the command line of process `pid`, and only when that process belongs to the current user (same SID). */

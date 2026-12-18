@@ -4,6 +4,7 @@
   "version": "1.1.0",
   "scripts": {
     "build:chunks": "node scripts/build-client-chunks.mjs",
+    "build:bridge": "node scripts/build-bridge.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --require ./tests/text-loader.cjs --import ./tests/i18n-setup.ts --test tests/*.test.ts",
     "test:ui": "playwright test --config tests/playwright.config.mjs",
