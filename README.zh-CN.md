@@ -8,11 +8,11 @@
 
 ![Live Browser：Agent 与你共用同一个浏览器](assets/zh-CN/hero.png)
 
-**Live Browser**（插件 ID `live-browser`）是一个 Paseo 插件：在 Paseo daemon 所在的 Linux 主机上按登录配置运行无头 Chrome / Chromium，把实时画面推到 Paseo 桌面端、网页端、iOS 和 Android。工作区里的 Claude Code、Codex 等 Agent 通过基于 Playwright MCP 的 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管：点击、输入、登录，然后交还给 Agent。无需另外暴露远程桌面、VNC 或 Chrome 调试端口。
+**Live Browser**（插件 ID `live-browser`）是一个 Paseo 插件：在 Paseo daemon 所在的主机上按登录配置运行无头 Chrome / Chromium，把实时画面推到 Paseo 桌面端、网页端、iOS 和 Android。工作区里的 Claude Code、Codex 等 Agent 通过基于 Playwright MCP 的 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管：点击、输入、登录，然后交还给 Agent。无需另外暴露远程桌面、VNC 或 Chrome 调试端口。
 
 适合让 Agent 做网页验收、检查它刚启动的开发服务、操作管理后台，或者你登录一次、之后让 Agent 带着你的登录状态继续干活。
 
-- 要求 Paseo 0.11.1 及以上，daemon 主机为 Linux；工作区标签和自动挂载 Agent 用到较新的插件接口（在 0.20 上测试）。
+- 要求 Paseo 0.11.1 及以上，daemon 主机为 Linux（代码里有 macOS 和 Windows 的路径，尚未测试）；工作区标签和自动挂载 Agent 用到较新的插件接口（在 0.20 上测试）。
 - 内置英文和简体中文，默认跟随系统语言，也可以添加自己的语言。插件市场的介绍见 [OVERVIEW.zh-CN.md](OVERVIEW.zh-CN.md)。
 - 插件只使用 Paseo 宿主提供的库，没有运行时 npm 依赖，安装时不执行任何构建命令；浏览器运行时需要在主机上单独准备一次，见[运行时准备](#运行时准备)。
 - 本项目 fork 自 [zhjiang22/paseo-plugins](https://github.com/zhjiang22/paseo-plugins) 的 Server Browser，详见文末[致谢](#致谢)。
@@ -48,6 +48,8 @@ paseo plugin add git:NightWatcher314/paseo-live-browser
 | 浏览器内核 | 系统 Chrome | 也可选 Playwright 完整版 Chromium 或 headless shell |
 | 默认首页 / 新标签页网址 | `https://www.google.com` | 留空则打开空白页 |
 | 新工作区登录模式 | 共享 | 也可按工作区隔离 |
+| 空闲自动休眠 | 25 分钟 | 无面板观看且无 Agent 操作超过这个时长后停止浏览器，保留标签页和登录状态，下次使用时唤醒；可选关闭、10、25、60、120 分钟 |
+| 最大并发浏览器数（LRU） | 6 | 再启动一个时休眠最久未使用的空闲浏览器；0 表示不限 |
 
 ## 语言
 
@@ -168,7 +170,7 @@ Paseo 自带的浏览器工具不会被当成操作者。使用同一 Profile �
 
 ## Agent 工具
 
-`browser_batch` 批量检查页面、`browser_task` 委派浏览器任务，以及归档前检查用的只读 RPC `browser.active_workspaces`，见 [docs/agent-tools.zh-CN.md](docs/agent-tools.zh-CN.md)。系统构成、数据位置和构建发布见 [docs/overview.md](docs/overview.md)（英文）。
+`browser_batch` 批量检查页面、`browser_task` 委派浏览器任务，以及归档前检查用的只读 RPC `browser.active_workspaces`，见 [docs/agent-tools.zh-CN.md](docs/agent-tools.zh-CN.md)。系统构成、数据位置和构建发布见 [docs/overview.zh-CN.md](docs/overview.zh-CN.md)。
 
 ## 浏览器 Agent
 
@@ -196,8 +198,10 @@ Paseo 自带的浏览器工具不会被当成操作者。使用同一 Profile �
   控制台记录也一样，保留到网页跳到新文档为止；
 - 导航和面板地址栏走同一套规则：只允许 HTTP/HTTPS，拒绝地址里的账号密码以及链路本地和云服务器元数据地址，交给 MCP 的是规范化后的地址；
 - 上传（`browser_file_upload`、`browser_drop`）的每个文件先解析真实路径，必须是该工作区目录里的普通文件，符号链接和目录外的文件一律拒绝；
-- Playwright MCP 只从运行时目录的 `node_modules/@playwright/mcp/cli.js` 启动，工作目录是该工作区目录，
-  截图、快照等按文件名保存时只能写进工作区目录或该浏览器的 `artifacts/`，而且只有 daemon 用户可读写（0600）；它只继承 PATH、HOME、语言、时区、临时目录和 XDG 目录等环境变量，
+- Playwright MCP 默认在插件进程内运行（从运行时目录加载 `@playwright/mcp`），只能看到该工作区的标签页，相对路径限定在该工作区目录；
+  截图、快照等按文件名保存时只能写进工作区目录或该浏览器的 `artifacts/`，而且只有 daemon 用户可读写（0600）。
+  运行时缺少进程内入口时，bridge 才从运行时目录的 `node_modules/@playwright/mcp/cli.js` 启动子进程，工作目录是该工作区目录，
+  空闲 5 分钟后停止（`PASEO_LIVE_BROWSER_MCP_IDLE_MS`）；这个子进程只继承 PATH、HOME、语言、时区、临时目录和 XDG 目录等环境变量，
   不继承 Agent 环境里的密钥、`NODE_OPTIONS`、代理和 `PLAYWRIGHT_MCP_*` 设置；
 - 每次调用仍按 Agent 自己的审批设置处理。网页不能通过 WebMCP 给 Agent 注册工具。
 
@@ -205,7 +209,7 @@ Agent 读到的内容都会进入它的模型会话，包括所有打开的标�
 插件自己的回复只去掉地址里的账号密码）。交还 Agent 之后，页面结构又能读到：表单框里还留着的内容（包括没提交的密码）会出现在
 Agent 读取的快照里，它的点击、输入等操作也会把整页快照写进 `artifacts/page-*.yml` 并在回复里给出路径。请提交登录表单之后再交还。
 
-插件重载或 daemon 重启后，浏览器在后台恢复；浏览器 Agent 的 MCP 启动时若浏览器正在恢复，会最多等待 20 秒。
+插件重载或 daemon 重启后，浏览器在后台恢复；浏览器 Agent 的 MCP 启动时若浏览器正在恢复，会最多等待 20 秒（`PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS`）。
 
 ## 运行时准备
 
@@ -237,10 +241,15 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 | `PASEO_LIVE_BROWSER_EXECUTABLE` | 显式指定 Chromium / Chrome 可执行文件 | 自动查找 |
 | `PASEO_LIVE_BROWSER_PROXY` | 只给共享浏览器设置代理（`host:port` 或 `scheme://host:port`；含账号密码时拒绝启动，因为它会出现在 Chromium 命令行里） | 不设置时沿用 daemon 的 `HTTP(S)_PROXY` / `ALL_PROXY` |
 | `PASEO_LIVE_BROWSER_SANDBOX` | `1` 总是开启 Chromium 沙箱（主机不支持时启动失败）；`0` 总是关闭 | 不设置时自动：先开沙箱，主机不支持时改用 `--no-sandbox` 并在页面诊断里提示 |
+| `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT` | `0` 不加密保存共享 Profile 的快照 | AES-GCM 加密 |
+| `PASEO_LIVE_BROWSER_PROFILE_KEY` | 快照密钥的口令（经 SHA-256 派生） | 随机密钥，保存在 `.profiles/.key` |
+| `PASEO_LIVE_BROWSER_ENGINE` | 设为 `system-chrome` 时，`scripts/setup-runtime.mjs --check` 先找系统 Chrome；daemon 按运行设置里的「浏览器内核」 | 不设置时检查只找 headless shell 和 Playwright 自带版本 |
+| `PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS` | Agent 的 bridge 等待浏览器启动或恢复的毫秒数 | `20000` |
+| `PASEO_LIVE_BROWSER_MCP_IDLE_MS` | 只在运行时缺少进程内 Playwright MCP 时生效：bridge 的 Playwright MCP 子进程空闲多久后停止，`0` 表示不停止 | `300000` |
 
 ## 数据与隐私
 
-每个工作区的数据在 `<数据目录>/<工作区 ID>/`。数据目录、工作区目录、`profile/`、`artifacts/` 和运行时目录在使用前都会检查：
+每个工作区的数据在 `<数据目录>/<工作区 ID>/`。数据目录、工作区目录、`profile/`、`artifacts/`、`downloads/` 和运行时目录在使用前都会检查：
 必须是 daemon 用户自己的真实目录（不能是符号链接），并设为 0700，否则拒绝启动并说明原因。插件写的 JSON 文件为 0600：
 
 | 路径 | 内容 |
@@ -249,11 +258,12 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 | `state.json` | 控制模式、网页尺寸、设置、恢复计数和已打开标签的地址，用于恢复浏览器。地址只保存 HTTP/HTTPS，去掉账号密码、`#` 后的片段，以及名字像一次性凭据的查询参数和路径参数：`code`、`state`、`token`、`session`、`sig`、`ticket`、`otp`、`totp`、`pin`、`pass`、`hash`、`hmac`、`assertion`，`verification_code`、`sms_code`、`invite_code` 这类 `*_code`（`country_code`、`zip_code` 等表示地区、语言、币种的除外），`;jsessionid=` 等。这是按参数名判断的启发式规则，不保证认全；其他参数保留。 |
 | `session.json` | 本机连接信息、工作区目录（用于限制上传）和随机令牌。令牌只对这个工作区的浏览器有效，每次启动更换；文件只给本机 MCP bridge 使用，浏览器停止时删除。崩溃、强制结束或重启后留下的旧文件不再可信：bridge 只在其中记录的 Chromium 仍以这个工作区的 Profile 运行时才使用它，插件启动恢复时删除浏览器已不在运行的旧文件。 |
 | `agent.json` | 关联的浏览器 Agent ID（只读取 4 KB 以内的普通文件）。 |
+| `downloads/` | 这个工作区的网页下载的每个文件。Agent 用 `browser_downloads` 列出、拷进工作区（默认 `downloads/<文件名>`，只能写在工作区目录里）或清空；手动接管期间只能列出。不自动清理。 |
 | `artifacts/` | Playwright MCP 写入的文件：Agent 工具自动命名保存的截图、快照、网络请求和响应内容；浏览器 Agent 会话连接期间每个标签页的控制台输出（`console-*.log`，持续追加，也包括你手动接管期间的输出）；这期间网页下载的文件也可能存到这里（用网站给的文件名，见下）。这里的每个普通文件按同一规则清理：超过 48 小时或总量超过 256 MB 时自动删除较旧的文件（保留最新的一份和 5 分钟内的文件），也可在 **资源与恢复** 里立即按同样规则清理；子目录和符号链接不处理。 |
 
 - 数据目录根部还有插件写入的 `mcp-bridge.mjs` 和控制 socket `gate.sock`（0600，Windows 上是命名管道）。bridge 和外部脚本通过它访问插件；插件退出后连接被拒绝，bridge 会提示重载插件。
-- 网页下载的文件由 Playwright 为插件的浏览器连接建立的临时目录接收（系统临时目录下的 `playwright-artifacts-*`，只有 daemon 用户可读写），
-  浏览器停止、重启或插件卸载时删除；daemon 被强制结束时可能留下，需要时手动清理。本版没有下载管理。
+- 网页下载的文件先由 Playwright 为插件的浏览器连接建立的临时目录接收（系统临时目录下的 `playwright-artifacts-*`，只有 daemon 用户可读写），
+  插件再把它另存到上表的 `downloads/`。临时目录在浏览器停止、重启或插件卸载时删除；daemon 被强制结束时可能留下，需要时手动清理。
   浏览器 Agent 会话连接期间，Playwright MCP 可能用网站给的文件名把网页下载（包括你手动接管期间的下载）另存到 `artifacts/`，按上表规则清理；
   Agent 会在回复里看到文件名和路径。
 - **操作记录** 只在内存里保留本次插件运行中最后 12 次操作的来源、类型、状态和目标页面，不记录输入内容、Cookie 或网址查询参数；
@@ -288,8 +298,8 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
   但通过 DNS 解析到这些地址的其他域名拦不住。
 - Chromium 关闭了后台联网和组件更新。代理见上表。Chromium 只继承 PATH、HOME、语言、时区、临时目录、XDG 目录、代理和字体等必要的环境变量；
   运行时目录有 `lib/` 时才把它加入 `LD_LIBRARY_PATH`。
-- 进程：每个运行中的工作区浏览器一个 Chromium；每个浏览器 Agent 会话一个 Node.js bridge 和一个 Playwright MCP 进程。
-- 插件控制接口只在数据目录的 Unix socket 上监听，工作区操作还需要 `session.json` 里该工作区的令牌。Chromium 调试端口只监听 `127.0.0.1`，**没有认证**：
+- 进程：每个在用的登录 Profile 一个 Chromium，由使用它的工作区共用（新工作区登录模式为隔离时每个工作区一个）；每个浏览器 Agent 会话一个 Node.js bridge。Playwright MCP 默认在插件进程内运行，只有运行时缺少进程内入口时，每个 bridge 才另起一个 Playwright MCP 进程。
+- 插件控制接口只在数据目录的 Unix socket（Windows 上是命名管道）上监听，工作区操作还需要 `session.json` 里该工作区的令牌。Chromium 调试端口只监听 `127.0.0.1`，**没有认证**：
   本机任何账号或进程连上它，就能拿到这个工作区 Profile 的全部 Cookie（包括 HttpOnly）和登录状态，读取页面内容，在已登录的网站里执行脚本，
   并绕过手动接管。调试地址已不出现在任何命令行里（Playwright MCP 从环境变量读取），但端口藏不住：其他账号读 `/proc/net/tcp` 就能找到
   监听 127.0.0.1 的端口，`hidepid` 只隐藏进程，不隐藏套接字。根本的修法是 Chromium 改用 `--remote-debugging-pipe`，再由插件提供一个
@@ -307,9 +317,10 @@ node scripts/setup-runtime.mjs --check  # 只检查，不安装
 - 尚未写盘的新 Cookie、未提交的表单和网页内存状态不能保证在崩溃后恢复。
 - Agent 开的端口只看 daemon 所在网络命名空间里的套接字：在容器、Codex 沙箱等其他网络命名空间里监听的端口看不到，共享浏览器也连不上它们。
   daemon 以 root 运行时只列 root 自己的进程。
-- 只支持 Linux daemon 主机，已在 x86-64 + Chromium headless shell 上验证。自动查找按主机的 CPU 认 Playwright 的目录名
+- 只在 Linux daemon 主机上验证过（x86-64 + Chromium headless shell）。代码里有 macOS 和 Windows 的路径：系统 Chrome 的安装位置、
+  Playwright 的目录名、Windows 上用命名管道代替 Unix socket、用 PowerShell 确认浏览器进程，但都没有测试；Agent 端口列表和 `lib/` 只在 Linux 上生效。自动查找按主机的 CPU 认 Playwright 的目录名
   （x86-64 是 `chrome-headless-shell-linux64`，ARM64 是 `chrome-headless-shell-linux-arm64`）；找不到时用 `PASEO_LIVE_BROWSER_EXECUTABLE` 指定。
-- 没有下载管理、音视频和完整的键盘快捷键映射。剪贴板只能单向粘贴纯文本到网页，不能把网页里复制的内容带回本机。
+- 面板里没有下载列表（下载由 Agent 用 `browser_downloads` 处理），没有音视频和完整的键盘快捷键映射。剪贴板只能单向粘贴纯文本到网页，不能把网页里复制的内容带回本机。
 - 输入法在电脑网页端验证（用调试协议模拟 Chromium 的组合事件，没有逐一验证各系统的真实输入法）；手机打字使用输入栏，不在画面上弹出系统键盘。
 - 网页里的 iframe 每跳到一份新文档都会结束当前输入并提示，iframe 不停自动刷新的网页上打字会被打断。
 - 用 `PASEO_LIVE_BROWSER_EXECUTABLE` 换成完整的 Chrome 或 Chromium 时，Chromium 默认做站点隔离，跨站 iframe 跑在独立进程里。

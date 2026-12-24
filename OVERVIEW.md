@@ -19,7 +19,7 @@ Workspaces using the same profile share a browser but keep separate tabs and dow
 
 ## Setup
 
-The plugin needs a Linux daemon host and Paseo 0.11.1 or later; workspace tabs and automatic agent attachment use newer plugin APIs (tested on Paseo 0.20). It never installs software itself. Prepare the host once:
+The plugin is tested on Linux daemon hosts and needs Paseo 0.11.1 or later; workspace tabs and automatic agent attachment use newer plugin APIs (tested on Paseo 0.20). It never installs software itself. Prepare the host once:
 
 - Run `node scripts/setup-runtime.mjs` in the plugin folder (`paseo plugin ls --json` shows it). It installs the locked `runtime-deps/` tree (Playwright MCP 0.0.82, Readability, jsdom, Turndown) into `~/.local/share/paseo-live-browser` or `PASEO_LIVE_BROWSER_RUNTIME` with `npm ci`, install scripts disabled.
 - Provide a browser: system Chrome is used by default (Settings → Plugins → Live Browser → Runtime & agents can switch to Playwright's full Chromium or `chromium-headless-shell`), or set a binary in `PASEO_LIVE_BROWSER_EXECUTABLE`.
@@ -41,7 +41,7 @@ With **Attach to workspace main agents** on (the default), every interactive wor
 - after you take over, refuses writes and page structure, network and console reads, so typed passwords never reach the Agent; it never closes the browser.
 - never shows request headers or bodies (submitted passwords, tokens), only responses; a tab's request list keeps what you sent while in control until the Agent navigates it.
 - sends navigation through the panel's address rules and uploads only regular files inside the workspace folder.
-- runs Playwright MCP in the workspace folder; saved files stay there or in `artifacts/`, readable only by the daemon user.
+- runs Playwright MCP inside the plugin process, limited to the workspace's tabs and folder; saved files stay there or in `artifacts/`, readable only by the daemon user.
 
 What the Agent reads, including every open tab's full address, enters its model conversation. Page snapshots show what is typed into form fields, passwords included, so submit login forms before handing back.
 
@@ -52,12 +52,12 @@ Each daemon keeps its browser data in `$PASEO_HOME/plugin-data/live-browser/brow
 - `profile/`: cookies, logins, history and cache.
 - `state.json`: mode, size, settings and tab addresses for restoring, without credentials, fragments or parameters whose names look one-time (a heuristic).
 - `session.json`: connection details and a per-start token for this browser only; a crash leftover is ignored and removed.
-- `downloads/`: files the browser downloaded, copied into the workspace only when an agent asks.
+- `downloads/`: every file the workspace's pages download, kept until an agent clears it with `browser_downloads`, and copied into the workspace only when an agent asks.
 - `artifacts/`: files Agent tools save and, while an Agent session is attached, every tab's console output (`console-*.log`) and possibly page downloads, all deleted after 48 hours or beyond 256 MB.
 
 Chromium stores shared logins in `.profiles/<name>/chromium/` under the data directory. On first use, Live Browser tries to import cookies from the old snapshot. Sites that rely on local storage or IndexedDB may require another sign-in. The plugin’s AES-GCM setting applies only to snapshots. Protect the entire native profile directory as private browser data.
 
-Other downloads go to a temporary `playwright-artifacts-*` folder, deleted when the browser stops. The activity list keeps 12 actions in memory, without typed text or queries.
+Downloads arrive first in a temporary `playwright-artifacts-*` folder, deleted when the browser stops. The activity list keeps 12 actions in memory, without typed text or queries.
 
 To list agents' ports, the plugin reads /proc while the services or tabs sheet is open: the daemon user's listening sockets, process names and socket links, and from a port holder's environment only PASEO_AGENT_ID and PASEO_AGENT_CWD.
 
@@ -68,15 +68,15 @@ The plugin reads the daemon's workspace list and agent profiles, and keeps its l
 - Chromium runs headless as the daemon user and reaches any HTTP or HTTPS address the host can, including `localhost` and private networks.
 - Refused: other schemes, embedded passwords, and link-local and cloud metadata addresses (169.254.0.0/16, fe80::/10, `fd00:ec2::254`, `100.100.100.200`, `metadata.google.internal`), for page scripts, redirects and frames too, but not other names DNS resolves to them.
 - Chromium follows the daemon's proxy variables, or `PASEO_LIVE_BROWSER_PROXY` without credentials, and inherits only basic environment variables.
-- Processes: one Chromium per running browser, plus a Node.js bridge and Playwright MCP per Agent session.
+- Processes: one Chromium per login profile in use, shared by the workspaces on it (one per workspace in isolated login mode), plus a Node.js bridge per Agent session. Playwright MCP runs inside the plugin process; only if the runtime lacks that entry does each bridge start its own Playwright MCP, stopped after 5 idle minutes.
 - Chromium's sandbox is on where the host supports it, else diagnostics warn; `PASEO_LIVE_BROWSER_SANDBOX` forces it on (`1`) or off (`0`).
 - After a crash the browser restarts (at most 3 times in 5 minutes) and reopens saved pages without repeating clicks or submissions.
 
 ## Limits
 
 - Chromium's debugging port on 127.0.0.1 has no authentication: any local account that connects gets the profile's cookies and logins, runs scripts on logged-in sites and bypasses manual takeover. No command line shows the address, but `/proc/net/tcp` shows the port to every account (`hidepid` does not hide sockets); an authenticated pipe is deferred. Use a host you do not share.
-- Linux only (x86-64 tested, ARM64 supported); otherwise set `PASEO_LIVE_BROWSER_EXECUTABLE`.
-- No download manager, audio, video or full keyboard mapping; paste is plain text, one way only.
+- Tested on Linux (x86-64; ARM64 supported). The code has macOS and Windows paths (Chrome locations, a named pipe instead of the socket) that are untested, and the agent ports list needs Linux. Set `PASEO_LIVE_BROWSER_EXECUTABLE` when no browser is found.
+- No download list in the panel (agents use `browser_downloads`), no audio, video or full keyboard mapping; paste is plain text, one way only.
 - Typing stops whenever a frame loads a new document.
 - Single sign-on, captchas and server-blocking sites need checking per site. A crash can lose unsaved cookies and unsent forms.
 

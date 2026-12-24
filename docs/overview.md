@@ -1,6 +1,6 @@
 # Live Browser: system overview
 
-This document describes what the repository consists of today and how its parts work together. The plugin listing page is [OVERVIEW.md](../OVERVIEW.md); installation and everyday use are in [README.md](../README.md).
+This document describes what the repository consists of today and how its parts work together. The plugin listing page is [OVERVIEW.md](../OVERVIEW.md); installation and everyday use are in [README.md](../README.md). 中文版见 [overview.zh-CN.md](overview.zh-CN.md).
 
 ## What it is
 
@@ -18,7 +18,7 @@ The plugin is a fork of Server Browser, the `server-browser/` directory of [zhji
 - This repository holds that directory at its root. Its history is the directory's history with rewritten commit IDs, so the two repositories share no commit and `git merge` does not apply. An upstream change arrives as a patch from `server-browser/` onto the repository root.
 - The fork renamed the identifiers: plugin ID `live-browser`, MCP server `live_browser`, environment prefix `PASEO_LIVE_BROWSER_`, settings ID `live-browser-runtime`.
 - `README.zh-CN.md` follows the structure and most of the text of upstream's `server-browser/README.md`. `README.md` (English), the `OVERVIEW*.md` pages and everything under `docs/` belong to this fork.
-- Some files are copies of sources shared across the upstream plugin collection, as their header comments state: `client/kit.tsx`, `shared/i18n.ts`, `server/i18n-server.ts`, `server/i18n-audit.ts`. The sync command those comments name (`kit:sync`) is not part of this repository.
+- Some files are copies of sources shared across the upstream plugin collection, as their header comments state: `client/kit.tsx`, `shared/i18n.ts`, `server/i18n-server.ts`, `server/i18n-audit.ts`. This repository has no sync command; upstream changes to them are ported by hand.
 - Fork additions are listed in [CHANGELOG.md](../CHANGELOG.md); attribution is in [NOTICE](../NOTICE).
 
 ## Parts
@@ -108,6 +108,7 @@ Host settings and their defaults: attach to workspace main agents (on), attach t
 - The server side runs inside the Paseo daemon process on the daemon host. Chromium and the per-agent bridge processes run on the same host as the daemon user.
 - The client side runs inside every Paseo client. It receives frames and sends input over the client's existing Paseo connection; the plugin opens no network port for clients.
 - Chromium's debugging port listens on `127.0.0.1` with a random port and has no authentication. Agents reach the plugin only through the control socket.
+- Daemon hosts are tested on Linux (x86-64; ARM64 supported). The code also has macOS and Windows paths: system Chrome locations and Playwright build names per platform, a named pipe instead of the Unix socket and PowerShell process checks on Windows (`server/windows-process.ts`). These are untested. The agent ports list reads `/proc` and the runtime's `lib/` joins `LD_LIBRARY_PATH`, so both work on Linux only.
 
 ## Build, release and verification
 

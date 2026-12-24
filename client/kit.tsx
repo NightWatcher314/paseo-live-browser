@@ -6,9 +6,8 @@ import { addDefaults, t } from "../shared/i18n";
 import { kitTime, kitUi } from "../shared/locales/kit/zh-CN.json";
 
 /**
- * Paseo-native UI kit. Every plugin in this collection carries an identical copy (plugins install
- * independently). The copies are generated from the collection's `kit/` directory: edit that source and sync,
- * never one plugin's copy.
+ * Paseo-native UI kit. A copy of the `kit/` source in the upstream plugin collection (zhjiang22/paseo-plugins), where
+ * every plugin carries an identical copy; this repository has no sync command, so upstream changes are ported by hand.
  * Scales mirror the host app: 4-pt spacing, 12/13/14/16 type, 8 px control radius, 28/32 px controls,
  * regular-weight button text, one primary action per view. Surfaces, text and the primary button come from the
  * host theme; states and categories use the vivid palette below (`hue`, `toneColor`, `hueFor`).

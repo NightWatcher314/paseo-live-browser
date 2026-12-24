@@ -1,6 +1,6 @@
 # Agent 工具
 
-Agent 和外部集成如何使用 `live_browser` 中超出单次 Playwright MCP 调用的部分。这些工具所属的系统见 [overview.md](overview.md)（英文）。English: [agent-tools.md](agent-tools.md).
+Agent 和外部集成如何使用 `live_browser` 中超出单次 Playwright MCP 调用的部分。这些工具所属的系统见 [overview.zh-CN.md](overview.zh-CN.md)。English: [agent-tools.md](agent-tools.md).
 
 ## 批量检查页面
 

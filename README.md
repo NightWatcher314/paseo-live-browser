@@ -19,7 +19,7 @@ Use it for agent-driven web testing, checking a dev server an agent just started
 | Plugin ID | `live-browser` |
 | MCP server for agents | `live_browser` (Playwright MCP 0.0.82 behind a policy bridge) |
 | Clients | Paseo desktop, web, iOS, Android |
-| Daemon host | Linux (x86-64 tested, ARM64 supported) |
+| Daemon host | Linux (x86-64 tested, ARM64 supported); the code has macOS and Windows paths, untested |
 | Browser engine | System Chrome (default), Playwright Chromium or headless shell |
 | Requirements | Paseo `>= 0.11.1`; workspace tabs and automatic agent attachment use newer Paseo plugin APIs (tested on 0.20) |
 | Languages | English, Simplified Chinese, plus your own translations |
@@ -95,6 +95,8 @@ Workspace tabs and Explorer panels always control their own workspace. After you
 | Browser engine | System Chrome | Or Playwright full Chromium, or headless shell |
 | Default homepage / new tab URL | `https://www.google.com` | Leave blank for an empty page |
 | New workspace login mode | Shared | Or isolated per workspace |
+| Idle auto-hibernation | 25 min | Stops a browser with no viewer and no agent step for this long, keeping its tabs and logins for the next use; off, 10, 25, 60 or 120 min |
+| Max concurrent browsers (LRU) | 6 | Starting one more hibernates the least recently used idle browser; 0 means no cap |
 
 Environment variables for the daemon process:
 
@@ -106,13 +108,17 @@ Environment variables for the daemon process:
 | `PASEO_LIVE_BROWSER_PROXY` | Proxy for the browser only (no credentials) |
 | `PASEO_LIVE_BROWSER_SANDBOX` | `1` forces Chromium's sandbox on, `0` off; automatic when unset |
 | `PASEO_LIVE_BROWSER_PROFILE_ENCRYPT` | `0` stores shared profile snapshots unencrypted (AES-GCM by default) |
+| `PASEO_LIVE_BROWSER_PROFILE_KEY` | Passphrase for the snapshot key (hashed with SHA-256); without it the plugin keeps a random key in `.profiles/.key` |
+| `PASEO_LIVE_BROWSER_ENGINE` | `system-chrome` makes `scripts/setup-runtime.mjs --check` look for system Chrome first. The daemon follows the **Browser engine** setting |
+| `PASEO_LIVE_BROWSER_BRIDGE_WAIT_MS` | How long an agent's bridge waits for a starting or restoring browser (default 20000) |
+| `PASEO_LIVE_BROWSER_MCP_IDLE_MS` | Only when the runtime lacks in-process Playwright MCP: idle time after which a bridge stops its own Playwright MCP child (default 300000; 0 keeps it) |
 
 ## Privacy and security
 
 - Frames, titles and addresses go only to your Paseo clients. Whatever the agent reads, including open tab addresses, goes into its model conversation.
 - Profiles, cookies and logins stay on the daemon host in directories readable only by the daemon user (0700). The plugin’s AES-GCM encryption covers snapshots only. Treat native Chromium profiles as sensitive data.
 - The browser can reach anything the host can, including `localhost` and private networks. Link-local and cloud metadata addresses are refused.
-- Agents reach the plugin through a Unix socket in the data directory that only the daemon user can open. Chromium's debugging port listens on 127.0.0.1 without authentication. Use a host you do not share with untrusted local users.
+- Agents reach the plugin through a Unix socket (a named pipe on Windows) in the data directory that only the daemon user can open. Chromium's debugging port listens on 127.0.0.1 without authentication. Use a host you do not share with untrusted local users.
 
 The full data, network and process list is in [OVERVIEW.md](OVERVIEW.md).
 
@@ -142,7 +148,7 @@ Companion plugins from the same author that pair well with Live Browser:
 
 ## Documentation
 
-- [docs/overview.md](docs/overview.md): what the system consists of, how its parts connect, where data lives, and how it is built, released and verified.
+- [docs/overview.md](docs/overview.md) ([中文](docs/overview.zh-CN.md)): what the system consists of, how its parts connect, where data lives, and how it is built, released and verified.
 - [docs/agent-tools.md](docs/agent-tools.md): batch checks, delegated browser tasks and the archive-check RPC.
 - [OVERVIEW.md](OVERVIEW.md): the plugin listing page, with the full data, network and process list.
 - [CHANGELOG.md](CHANGELOG.md): changes by version.

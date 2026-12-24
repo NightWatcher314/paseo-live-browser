@@ -1,6 +1,6 @@
 /**
- * Plugin text in any language: message catalogs, formatting and the translator this bundle speaks with. Copied to
- * `<plugin>/shared/i18n.ts` by `npm run kit:sync`. Pure (no React, no Node APIs) and safe for the phone app's default
+ * Plugin text in any language: message catalogs, formatting and the translator this bundle speaks with. A copy of the
+ * upstream plugin collection's shared source (zhjiang22/paseo-plugins); this repository has no sync command. Pure (no React, no Node APIs) and safe for the phone app's default
  * Hermes: no classes, no top-level `key`/`from`, no loop closures that run after their iteration.
  *
  * A catalog is JSON: `{ "$meta": { "name": "English" }, "<section>": { "<name>": message } }`. A message id is
