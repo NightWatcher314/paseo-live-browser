@@ -6,6 +6,15 @@
 
 <p align="center"><a href="README.zh-CN.md">中文说明</a> · <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#documentation">Docs</a> · <a href="#faq">FAQ</a></p>
 
+> [!IMPORTANT]
+> **I’ve stopped maintaining Live Browser.** If you’d like to take over, please open an issue.
+>
+> Unlike plugins that need an open client, Live Browser runs the browser alongside the agent on the daemon host. **The agent can keep working in the browser after you close the Paseo client.**
+>
+> I automate most tasks and only need to log in manually once in a while. For me, that doesn’t justify the ongoing work of supporting interactions across devices, keeping video latency low, and maintaining the UI and automation.
+>
+> I’m moving to `agent-browser` with headed Chrome on a dedicated Xvnc desktop. I open a noVNC link only when I need to take over the same browser session.
+
 ![Live Browser: an agent and a person sharing one browser in Paseo](assets/hero.png)
 
 **Live Browser** (`live-browser`) is a [Paseo](https://paseo.sh) plugin that runs a headless Chrome or Chromium per login profile on the machine where the Paseo daemon runs, and streams the live page into Paseo on desktop, web, iOS and Android. Claude Code, Codex and other agents in the workspace operate it through a `live_browser` MCP server built on Playwright MCP. You see every step as it happens, and one tap hands control to you: click, type, log in, then hand it back.

@@ -6,6 +6,15 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="#安装">安装</a> · <a href="#运行设置">运行设置</a> · <a href="#浏览器-agent">浏览器 Agent</a></p>
 
+> [!IMPORTANT]
+> **我已停止维护 Live Browser。** 欢迎接手，有意请开 Issue。
+>
+> 有些插件需要客户端保持开启。Live Browser 的浏览器和 Agent 都运行在 daemon 主机上，**关掉 Paseo 客户端后，Agent 仍能继续操作浏览器。**
+>
+> 我的日常任务大多能自动完成，偶尔才需要手动登录。对我来说，不值得为此持续投入精力去适配跨端交互、降低画面延迟、维护界面和自动化功能。
+>
+> 我正迁往 `agent-browser`，让它操作独立 Xvnc 桌面上的有界面 Chrome。只有需要接手时，我才打开 noVNC 链接，操作同一个浏览器会话。
+
 ![Live Browser：Agent 与你共用同一个浏览器](assets/zh-CN/hero.png)
 
 **Live Browser**（插件 ID `live-browser`）是一个 Paseo 插件：在 Paseo daemon 所在的主机上按登录配置运行无头 Chrome / Chromium，把实时画面推到 Paseo 桌面端、网页端、iOS 和 Android。工作区里的 Claude Code、Codex 等 Agent 通过基于 Playwright MCP 的 `live_browser` MCP 服务器操作它；你能看到每一步，点一下就能接管：点击、输入、登录，然后交还给 Agent。无需另外暴露远程桌面、VNC 或 Chrome 调试端口。
